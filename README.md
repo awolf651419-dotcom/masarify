@@ -153,18 +153,19 @@ flutter build apk --split-per-abi --release
 يعمل التحقق من التحديثات **في الخلفية بصمت** عبر رابط مخفي تماماً من واجهة المستخدم (`kDefaultUpdateManifestUrl` في `lib/core/update/update_models.dart`)، مع زر **التحقق من التحديثات الآن** ومفتاح الفحص التلقائي في **الإعدادات ← تحديثات التطبيق (OTA)**.
 
 يدعم المحرك طريقتين:
-1. **ملف `version.json` مباشر** (مثال موجود في جذر المشروع).
-2. **GitHub Releases API مباشرة** (مضبوط افتراضياً بشكل مخفي داخل الكود):
+1. **ملف `version.json` مباشر** (مضبوط افتراضياً بشكل مخفي داخل الكود على فرع `main`):
 ```text
-https://api.github.com/repos/awolf651419-dotcom/masarify/releases/latest
+https://raw.githubusercontent.com/awolf651419-dotcom/masarify/main/version.json
 ```
+2. **GitHub Releases API** (مدعوم برمجياً عند الحاجة؛ وتُستضاف ملفات الـ APK الحالية على فرع منفصل `ota-releases` للحفاظ على خفة فرع `main`).
+
 يتم تلقائياً اختيار ملف `arm64` للهواتف الحديثة، التحقق من ترويسة ملف الـ APK وبصمة `SHA-256` (عند وجودها)، وطلب صلاحية التثبيت من أندرويد ثم تشغيل مثبّت النظام بضغطة واحدة.
 
-### خطوات إصدار تحديث جديد (`v1.2.0+3`)
-1. ارفع رقم الإصدار في `pubspec.yaml` (مثلاً من `1.1.0+2` إلى `1.2.0+3`).
+### خطوات إصدار تحديث جديد
+1. ارفع رقم الإصدار في `pubspec.yaml` (مثلاً إلى `1.2.0+3`).
 2. ابنِ النسخ الموقّعة بنفس الـ Keystore:
    ```bash
    flutter build apk --split-per-abi --release
    flutter build apk --release
    ```
-3. ارفع ملفات الـ APK على GitHub Release أو رابط مباشر، وحدّث `version.json` (بالروابط وبصمات `sha256sum`) ليظهر التحديث تلقائياً داخل التطبيق.
+3. ارفع ملفات الـ APK إلى فرع `ota-releases` المستقل، وحدّث `version.json` على `main` بالروابط وبصمات `sha256sum` ليظهر التحديث تلقائياً داخل التطبيق.

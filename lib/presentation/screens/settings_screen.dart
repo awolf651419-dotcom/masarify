@@ -321,9 +321,9 @@ class SettingsScreen extends StatelessWidget {
   Future<void> _checkForUpdatesNow(BuildContext context) async {
     final settings = context.read<SettingsProvider>();
     final updateProvider = context.read<UpdateProvider>();
-    final effectiveUrl = settings.updateManifestUrl.trim().isEmpty
-        ? kDefaultUpdateManifestUrl
-        : settings.updateManifestUrl.trim();
+    final effectiveUrl = resolveEffectiveUpdateManifestUrl(
+      settings.updateManifestUrl,
+    );
 
     final result = await updateProvider.checkForUpdates(
       effectiveUrl,

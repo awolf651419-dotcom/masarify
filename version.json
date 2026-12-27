@@ -1,11 +1,11 @@
 {
   "versionCode": 3,
   "versionName": "1.2.0",
-  "arm64ApkUrl": "https://github.com/awolf651419-dotcom/masarify/releases/download/v1.2.0/masarify-v1.2.0-arm64.apk",
-  "universalApkUrl": "https://github.com/awolf651419-dotcom/masarify/releases/download/v1.2.0/masarify-v1.2.0.apk",
-  "arm64Sha256": "513425dc82e327f4f4d088b87fbf75a9f4ad03857f7d12454ca0cf3ff832aaf0",
-  "sha256": "759b2c67e281f1793cefb09aea94b51230d748a5d4bf89da6851cf52e47401df",
+  "arm64ApkUrl": "https://raw.githubusercontent.com/awolf651419-dotcom/masarify/ota-releases/masarify-v1.2.0-arm64.apk",
+  "universalApkUrl": "https://raw.githubusercontent.com/awolf651419-dotcom/masarify/ota-releases/masarify-v1.2.0.apk",
+  "arm64Sha256": "9c201380d47bfc0fab7d61496de9839d497d6843bcd7d3b0826aadbf0a93b553",
+  "sha256": "9a12b9bd34910d55b240ce2792d8a24cee316b20e471fa5ab49f504127ae2554",
   "releaseNotes": "تحديث ضخم (v1.2.0): صفحة الرصيد اليومي مع حساب مديونية الفيزا والمخططات ومقارنة الأسابيع، قفل التطبيق بالرمز السري (PIN) والبصمة، ميزانيات وتنبيهات الأقسام (80%/100%)، المصاريف والاشتراكات المتكررة، وضع الخصوصية السريع، ويدجت الشاشة الرئيسية واختصارات الإطلاق السريع، تعدد العملات والذهب، مسح الفواتير بالكاميرا (OCR) وإرفاق الإيصال، إدارة ميزانية الأسرة والنسخ الاحتياطي السحابي على جوجل، وتكبير/تصغير الخط، مع إخفاء رابط التحديثات من الواجهة.",
   "mandatory": false,
-  "publishedAt": "2026-12-27T09:42:24Z"
+  "publishedAt": "2026-12-27T09:53:20Z"
 }

@@ -97,9 +97,9 @@ class _AppShellState extends State<AppShell> {
   void _scheduleStartupUpdateCheck(SettingsProvider settings) {
     _startupCheckScheduled = true;
     final updateProvider = context.read<UpdateProvider>();
-    final effectiveUrl = settings.updateManifestUrl.trim().isEmpty
-        ? kDefaultUpdateManifestUrl
-        : settings.updateManifestUrl.trim();
+    final effectiveUrl = resolveEffectiveUpdateManifestUrl(
+      settings.updateManifestUrl,
+    );
     if (!settings.autoCheckUpdates || updateProvider.hasRunAutoCheck) {
       return;
     }

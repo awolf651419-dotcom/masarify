@@ -45,8 +45,9 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     final monthStartDay = (prefs.getInt(_monthStartDayKey) ?? 1).clamp(1, 31);
     final weekStartDay = prefs.getInt(_weekStartDayKey) ?? DateTime.saturday;
     final currencySymbol = prefs.getString(_currencySymbolKey) ?? 'ج.م';
-    final updateManifestUrl =
-        prefs.getString(_updateManifestUrlKey) ?? kDefaultUpdateManifestUrl;
+    final updateManifestUrl = resolveEffectiveUpdateManifestUrl(
+      prefs.getString(_updateManifestUrlKey),
+    );
     final autoCheckUpdates = prefs.getBool(_autoCheckUpdatesKey) ?? true;
     final fontScale = (prefs.getDouble(_fontScaleKey) ?? 1.0).clamp(0.85, 1.35);
     final familyRole = prefs.getString(_familyRoleKey) ?? 'father';

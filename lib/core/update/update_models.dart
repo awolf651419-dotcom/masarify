@@ -3,9 +3,24 @@
 const String kFallbackVersionName = '1.2.0';
 const int kFallbackVersionCode = 3;
 
-/// Default public GitHub Releases API endpoint for free in-app OTA updates.
+/// Default public OTA manifest URL pointing to `version.json` on `main`.
 const String kDefaultUpdateManifestUrl =
+    'https://raw.githubusercontent.com/awolf651419-dotcom/masarify/main/version.json';
+
+/// Legacy Releases API endpoint automatically migrated to
+/// [kDefaultUpdateManifestUrl].
+const String kLegacyUpdateManifestUrl =
     'https://api.github.com/repos/awolf651419-dotcom/masarify/releases/latest';
+
+/// Resolves the effective OTA manifest URL, migrating empty or legacy stored
+/// values to [kDefaultUpdateManifestUrl].
+String resolveEffectiveUpdateManifestUrl(String? rawUrl) {
+  final trimmed = rawUrl?.trim() ?? '';
+  if (trimmed.isEmpty || trimmed == kLegacyUpdateManifestUrl) {
+    return kDefaultUpdateManifestUrl;
+  }
+  return trimmed;
+}
 
 /// Installed app metadata returned from Android `PackageManager`.
 class InstalledAppInfo {
