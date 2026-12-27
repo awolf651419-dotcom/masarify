@@ -1,0 +1,630 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:masarify/core/utils/arabic_normalizer.dart';
+import 'package:masarify/core/utils/calculator_engine.dart';
+import 'package:masarify/core/utils/date_period_calculator.dart';
+import 'package:masarify/data/models/expense_model.dart';
+import 'package:masarify/presentation/widgets/calculator_pad.dart';
+import 'package:masarify/presentation/widgets/category_editor_sheet.dart';
+import 'package:masarify/state/categories_provider.dart';
+import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/settings_provider.dart';
+import 'package:provider/provider.dart';
+
+/// Full-screen form for adding a new expense or editing an existing one,
+/// featuring an inline arithmetic calculator and inline category creation.
+class AddEditExpenseScreen extends StatefulWidget {
+  const AddEditExpenseScreen({super.key, this.existing});
+
+  final ExpenseModel? existing;
+
+  @override
+  State<AddEditExpenseScreen> createState() => _AddEditExpenseScreenState();
+}
+
+class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
+  final _amountController = TextEditingController();
+  final _titleController = TextEditingController();
+  final _noteController = TextEditingController();
+  final _calcEngine = CalculatorEngine();
+
+  bool _showCalculator = false;
+  bool _isSaving = false;
+  bool _updatingAmountProgrammatically = false;
+  int? _selectedCategoryId;
+  DateTime _selectedDate = DateTime.now();
+  String? _savedExpression;
+  String? _amountError;
+  String? _categoryError;
+
+  bool get _isEditing => widget.existing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    if (existing != null) {
+      _setAmountText(CalculatorEngine.formatValue(existing.amount));
+      _titleController.text = existing.title;
+      _noteController.text = existing.note ?? '';
+      _selectedCategoryId = existing.categoryId;
+      _selectedDate = existing.date;
+      _savedExpression = existing.calculationExpression;
+      _calcEngine.setInitialAmount(
+        existing.amount,
+        existingExpression: existing.calculationExpression,
+      );
+    } else {
+      final categories = context.read<CategoriesProvider>().activeCategories;
+      if (categories.isNotEmpty) {
+        _selectedCategoryId = categories.first.id;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _titleController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  void _setAmountText(String value) {
+    _updatingAmountProgrammatically = true;
+    _amountController.text = value;
+    _amountController.selection = TextSelection.fromPosition(
+      TextPosition(offset: value.length),
+    );
+    _updatingAmountProgrammatically = false;
+  }
+
+  void _toggleCalculator() {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      if (!_showCalculator) {
+        final raw = ArabicNormalizer.normalizeDigits(_amountController.text.trim());
+        final current = double.tryParse(raw) ?? 0;
+        if (_calcEngine.isEmpty && current > 0) {
+          _calcEngine.setInitialAmount(current, existingExpression: _savedExpression);
+        } else if (!_calcEngine.isEmpty &&
+            current > 0 &&
+            _savedExpression == null) {
+          _calcEngine.setInitialAmount(current);
+        }
+      }
+      _showCalculator = !_showCalculator;
+      _amountError = null;
+    });
+  }
+
+  void _onCalculatorChanged() {
+    final result = _calcEngine.evaluate(ignoreTrailingOperator: true);
+    setState(() {
+      _amountError = null;
+      if (result.hasValue) {
+        _setAmountText(CalculatorEngine.formatValue(result.value!));
+        _savedExpression = CalculatorEngine.hasOperation(_calcEngine.expression)
+            ? _calcEngine.formattedExpression
+            : null;
+      } else if (_calcEngine.isEmpty) {
+        _setAmountText('');
+        _savedExpression = null;
+      }
+    });
+  }
+
+  void _onCalculatorApplied(({double amount, String? expression}) data) {
+    setState(() {
+      _setAmountText(CalculatorEngine.formatValue(data.amount));
+      _savedExpression = data.expression;
+      _showCalculator = false;
+      _amountError = null;
+    });
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+      locale: const Locale('ar'),
+      helpText: 'اختر تاريخ المصروف',
+    );
+    if (picked == null) return;
+    setState(() {
+      _selectedDate = DateTime(
+        picked.year,
+        picked.month,
+        picked.day,
+        _selectedDate.hour,
+        _selectedDate.minute,
+      );
+    });
+  }
+
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_selectedDate),
+      helpText: 'اختر وقت المصروف',
+    );
+    if (picked == null) return;
+    setState(() {
+      _selectedDate = DateTime(
+        _selectedDate.year,
+        _selectedDate.month,
+        _selectedDate.day,
+        picked.hour,
+        picked.minute,
+      );
+    });
+  }
+
+  Future<void> _createCategoryInline() async {
+    final result = await CategoryEditorSheet.show(context);
+    if (result == null || !mounted) return;
+    final created = await context.read<CategoriesProvider>().addCategory(
+          name: result.name,
+          iconKey: result.iconKey,
+          colorValue: result.colorValue,
+        );
+    setState(() {
+      _selectedCategoryId = created.id;
+      _categoryError = null;
+    });
+  }
+
+  Future<void> _save() async {
+    if (_isSaving) return;
+
+    // If calculator is open and contains an arithmetic expression, evaluate it.
+    if (_showCalculator && !_calcEngine.isEmpty) {
+      final calcResult = _calcEngine.evaluate(ignoreTrailingOperator: true);
+      if (calcResult.hasError) {
+        setState(() => _amountError = calcResult.error);
+        return;
+      }
+      if (calcResult.hasValue) {
+        _setAmountText(CalculatorEngine.formatValue(calcResult.value!));
+        _savedExpression = CalculatorEngine.hasOperation(_calcEngine.expression)
+            ? _calcEngine.formattedExpression
+            : null;
+      }
+    }
+
+    final rawAmount =
+        ArabicNormalizer.normalizeDigits(_amountController.text.trim());
+    final amount = double.tryParse(rawAmount);
+
+    if (amount == null || amount <= 0) {
+      setState(() => _amountError = 'أدخل مبلغاً أكبر من صفر');
+      return;
+    }
+
+    if (_selectedCategoryId == null) {
+      setState(() => _categoryError = 'اختر قسماً للمصروف');
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    final expensesProvider = context.read<ExpensesProvider>();
+
+    try {
+      if (_isEditing) {
+        await expensesProvider.updateExpense(
+          widget.existing!.copyWith(
+            amount: CalculatorEngine.roundClean(amount),
+            categoryId: _selectedCategoryId!,
+            title: _titleController.text.trim(),
+            note: _noteController.text.trim().isEmpty
+                ? null
+                : _noteController.text.trim(),
+            clearNote: _noteController.text.trim().isEmpty,
+            calculationExpression: _savedExpression,
+            clearCalculationExpression: _savedExpression == null,
+            date: _selectedDate,
+          ),
+        );
+      } else {
+        await expensesProvider.addExpense(
+          amount: CalculatorEngine.roundClean(amount),
+          categoryId: _selectedCategoryId!,
+          title: _titleController.text.trim(),
+          note: _noteController.text.trim(),
+          calculationExpression: _savedExpression,
+          date: _selectedDate,
+        );
+      }
+      if (mounted) Navigator.of(context).pop(true);
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  Future<void> _confirmDelete() async {
+    final existing = widget.existing;
+    if (existing?.id == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف المصروف'),
+        content: const Text('هل أنت متأكد من حذف هذا المصروف؟'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await context.read<ExpensesProvider>().deleteExpense(existing!.id!);
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final categoriesProvider = context.watch<CategoriesProvider>();
+    final currency = context.watch<SettingsProvider>().currencySymbol;
+
+    final categories = categoriesProvider.activeCategories.toList();
+    // Preserve display of an archived category when editing an old expense.
+    if (_selectedCategoryId != null &&
+        categories.every((c) => c.id != _selectedCategoryId)) {
+      final archivedCat = categoriesProvider.categoryById(_selectedCategoryId!);
+      if (archivedCat != null) categories.add(archivedCat);
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_isEditing ? 'تعديل مصروف' : 'إضافة مصروف جديد'),
+        actions: <Widget>[
+          if (_isEditing)
+            IconButton(
+              tooltip: 'حذف المصروف',
+              icon: Icon(Icons.delete_outline_rounded, color: colors.error),
+              onPressed: _confirmDelete,
+            ),
+        ],
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+          children: <Widget>[
+            // Amount & inline calculator card
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Text(
+                          'المبلغ',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Spacer(),
+                        FilledButton.tonalIcon(
+                          key: const Key('toggle_calculator_button'),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            backgroundColor: _showCalculator
+                                ? colors.primary
+                                : colors.primary.withValues(alpha: 0.12),
+                            foregroundColor: _showCalculator
+                                ? colors.onPrimary
+                                : colors.primary,
+                          ),
+                          onPressed: _toggleCalculator,
+                          icon: Icon(
+                            _showCalculator
+                                ? Icons.keyboard_hide_rounded
+                                : Icons.calculate_rounded,
+                            size: 18,
+                          ),
+                          label: Text(
+                            _showCalculator ? 'إخفاء الآلة' : 'آلة حاسبة',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: TextField(
+                        key: const Key('expense_amount_field'),
+                        controller: _amountController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        onChanged: (_) {
+                          if (_updatingAmountProgrammatically) return;
+                          setState(() {
+                            _savedExpression = null;
+                            _amountError = null;
+                            final raw = ArabicNormalizer.normalizeDigits(
+                              _amountController.text.trim(),
+                            );
+                            final val = double.tryParse(raw);
+                            if (val != null) {
+                              _calcEngine.setInitialAmount(val);
+                            } else {
+                              _calcEngine.clear();
+                            }
+                          });
+                        },
+                        decoration: InputDecoration(
+                          hintText: '0',
+                          suffixText: currency,
+                          suffixStyle: theme.textTheme.titleMedium?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          errorText: _amountError,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_savedExpression != null && !_showCalculator) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Chip(
+                          avatar: Icon(
+                            Icons.calculate_outlined,
+                            size: 16,
+                            color: colors.primary,
+                          ),
+                          label: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: Text(
+                              _savedExpression!,
+                              style: TextStyle(
+                                color: colors.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          onDeleted: () =>
+                              setState(() => _savedExpression = null),
+                        ),
+                      ),
+                    ],
+                    if (_showCalculator) ...<Widget>[
+                      const SizedBox(height: 12),
+                      CalculatorPad(
+                        engine: _calcEngine,
+                        currencySymbol: currency,
+                        onChanged: _onCalculatorChanged,
+                        onApply: _onCalculatorApplied,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            // Category selector card
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Text(
+                          'القسم',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Spacer(),
+                        TextButton.icon(
+                          key: const Key('inline_add_category_button'),
+                          onPressed: _createCategoryInline,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('قسم جديد'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: categories.map((cat) {
+                        final id = cat.id;
+                        final selected = _selectedCategoryId == id;
+                        return InkWell(
+                          key: Key('cat_chip_${cat.name}'),
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => setState(() {
+                            _selectedCategoryId = id;
+                            _categoryError = null;
+                          }),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? cat.color.withValues(alpha: 0.18)
+                                  : colors.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: selected
+                                    ? cat.color
+                                    : colors.outlineVariant
+                                        .withValues(alpha: 0.7),
+                                width: selected ? 1.8 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(
+                                  cat.icon,
+                                  size: 18,
+                                  color: selected
+                                      ? cat.color
+                                      : colors.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  cat.name,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: selected
+                                        ? cat.color
+                                        : colors.onSurface,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    if (_categoryError != null) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Text(
+                        _categoryError!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.error,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            // Details card
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Text(
+                      'التفاصيل',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const Key('expense_title_field'),
+                      controller: _titleController,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'الوصف (اختياري)',
+                        hintText: 'مثال: غداء، ميكروباص، شحن الباقة',
+                        prefixIcon: Icon(Icons.edit_note_rounded),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _pickDate,
+                            icon: const Icon(
+                              Icons.calendar_today_rounded,
+                              size: 18,
+                            ),
+                            label: Text(
+                              DatePeriodCalculator.formatShortDate(
+                                _selectedDate,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _pickTime,
+                            icon: const Icon(
+                              Icons.schedule_rounded,
+                              size: 18,
+                            ),
+                            label: Text(
+                              DatePeriodCalculator.formatTime(_selectedDate),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _noteController,
+                      minLines: 2,
+                      maxLines: 4,
+                      decoration: const InputDecoration(
+                        labelText: 'ملاحظات إضافية (اختياري)',
+                        hintText: 'تفاصيل أخرى تريد تذكرها',
+                        alignLabelWithHint: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              key: const Key('save_expense_button'),
+              onPressed: _isSaving ? null : _save,
+              icon: _isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.check_rounded),
+              label: Text(_isEditing ? 'حفظ التعديلات' : 'حفظ المصروف'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,820 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:masarify/core/update/update_models.dart';
+import 'package:masarify/core/utils/date_period_calculator.dart';
+import 'package:masarify/data/models/period_range.dart';
+import 'package:masarify/presentation/widgets/update_dialog.dart';
+import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/settings_provider.dart';
+import 'package:masarify/state/update_provider.dart';
+import 'package:provider/provider.dart';
+
+/// Settings screen for month start day, week start day, dark mode theme,
+/// currency symbol, JSON backup/restore, and app info.
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key, required this.onOpenCategories});
+
+  final VoidCallback onOpenCategories;
+
+  static const List<String> _presetCurrencies = <String>[
+    'ج.م',
+    'ر.س',
+    'د.إ',
+    'د.ك',
+    '\$',
+    '€',
+  ];
+
+  Future<void> _pickMonthStartDay(BuildContext context) async {
+    final settings = context.read<SettingsProvider>();
+    var selectedDay = settings.monthStartDay;
+
+    final chosen = await showDialog<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final preview = DatePeriodCalculator.rangeForDate(
+            DateTime.now(),
+            PeriodType.monthly,
+            monthStartDay: selectedDay,
+          );
+          final previewText = DatePeriodCalculator.formatPeriodLabel(
+            preview,
+            monthStartDay: selectedDay,
+          );
+
+          return AlertDialog(
+            title: const Text('تحديد يوم بداية الشهر'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    'اختر اليوم الذي يبدأ فيه حساب مصاريفك الشهرية (مثلاً يوم القبض).',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx)
+                          .colorScheme
+                          .primary
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      'الفترة الحالية: $previewText',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(ctx).colorScheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.center,
+                    children: List<Widget>.generate(31, (index) {
+                      final day = index + 1;
+                      final selected = day == selectedDay;
+                      return SizedBox(
+                        width: 42,
+                        height: 40,
+                        child: Material(
+                          color: selected
+                              ? Theme.of(ctx).colorScheme.primary
+                              : Theme.of(ctx)
+                                  .colorScheme
+                                  .surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(10),
+                          child: InkWell(
+                            key: Key('month_day_$day'),
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () =>
+                                setDialogState(() => selectedDay = day),
+                            child: Center(
+                              child: Text(
+                                '$day',
+                                style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontWeight: FontWeight.w700,
+                                  color: selected
+                                      ? Theme.of(ctx).colorScheme.onPrimary
+                                      : Theme.of(ctx).colorScheme.onSurface,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'ملاحظة: في الشهور الأقصر مثل فبراير، يتم ضبط الأيام 29–31 تلقائياً إلى آخر يوم في الشهر.',
+                    style: Theme.of(ctx).textTheme.labelSmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                key: const Key('confirm_month_start_button'),
+                onPressed: () => Navigator.of(ctx).pop(selectedDay),
+                child: const Text('حفظ'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (chosen != null && context.mounted) {
+      await settings.setMonthStartDay(chosen);
+    }
+  }
+
+  Future<void> _pickCustomCurrency(BuildContext context) async {
+    final settings = context.read<SettingsProvider>();
+    final controller = TextEditingController(text: settings.currencySymbol);
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('عملة مخصصة'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'رمز العملة',
+            hintText: 'مثال: د.أ، ل.ل، د.ت',
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (chosen != null && chosen.isNotEmpty && context.mounted) {
+      await settings.setCurrencySymbol(chosen);
+    }
+  }
+
+  Future<void> _exportBackup(BuildContext context) async {
+    final json = await context.read<ExpensesProvider>().exportBackupJson();
+    await Clipboard.setData(ClipboardData(text: json));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('تم نسخ النسخة الاحتياطية (JSON) إلى الحافظة'),
+      ),
+    );
+  }
+
+  Future<void> _importBackup(BuildContext context) async {
+    final controller = TextEditingController();
+    final rawJson = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('استعادة نسخة احتياطية'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              'الصق نص النسخة الاحتياطية (JSON). سيتم استبدال البيانات الحالية بالبيانات المستعادة.',
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              maxLines: 6,
+              textDirection: TextDirection.ltr,
+              decoration: const InputDecoration(
+                hintText: '{ "categories": [...], "expenses": [...] }',
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('استعادة'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (rawJson == null || rawJson.isEmpty || !context.mounted) return;
+
+    try {
+      final result =
+          await context.read<ExpensesProvider>().importBackupJson(rawJson);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'تمت الاستعادة بنجاح (${result.categoriesCount} قسم، ${result.expensesCount} مصروف)',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('تعذر استعادة النسخة الاحتياطية: $e'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _editUpdateUrl(BuildContext context) async {
+    final settings = context.read<SettingsProvider>();
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (_) => _UpdateUrlDialog(initialUrl: settings.updateManifestUrl),
+    );
+    if (saved == null || !context.mounted) return;
+    await settings.setUpdateManifestUrl(saved);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          saved.isEmpty
+              ? 'تم مسح رابط مصدر التحديثات'
+              : 'تم حفظ رابط مصدر التحديثات بنجاح',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _checkForUpdatesNow(BuildContext context) async {
+    final settings = context.read<SettingsProvider>();
+    final updateProvider = context.read<UpdateProvider>();
+
+    if (settings.updateManifestUrl.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('أضف رابط ملف التحديث (version.json أو GitHub) أولاً'),
+        ),
+      );
+      await _editUpdateUrl(context);
+      return;
+    }
+
+    final result = await updateProvider.checkForUpdates(
+      settings.updateManifestUrl,
+      silent: false,
+    );
+    if (!context.mounted) return;
+
+    switch (result.status) {
+      case UpdateCheckStatus.updateAvailable:
+        await UpdateDialog.show(context);
+        break;
+      case UpdateCheckStatus.upToDate:
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'أنت على أحدث إصدار بالفعل (v${result.installedInfo.versionName})',
+            ),
+          ),
+        );
+        break;
+      case UpdateCheckStatus.notConfigured:
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('أضف رابط مصدر التحديثات أولاً'),
+          ),
+        );
+        break;
+      case UpdateCheckStatus.error:
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result.errorMessage ?? 'حدث خطأ أثناء التحقق من التحديثات',
+            ),
+          ),
+        );
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.watch<SettingsProvider>();
+    final updateProvider = context.watch<UpdateProvider>();
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final installedVersion =
+        updateProvider.installedInfo?.versionName ?? kFallbackVersionName;
+
+    final currentCyclePreview = DatePeriodCalculator.formatPeriodLabel(
+      DatePeriodCalculator.rangeForDate(
+        DateTime.now(),
+        PeriodType.monthly,
+        monthStartDay: settings.monthStartDay,
+      ),
+      monthStartDay: settings.monthStartDay,
+    );
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+      children: <Widget>[
+        _SectionLabel(label: 'الفترة والتقويم'),
+        Card(
+          child: Column(
+            children: <Widget>[
+              ListTile(
+                key: const Key('setting_month_start_tile'),
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+                ),
+                leading: _SettingIcon(
+                  icon: Icons.event_repeat_rounded,
+                  color: colors.primary,
+                ),
+                title: const Text(
+                  'بداية تسجيل الشهر',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  'يبدأ يوم ${settings.monthStartDay} · ($currentCyclePreview)',
+                ),
+                trailing: const Icon(Icons.chevron_left_rounded),
+                onTap: () => _pickMonthStartDay(context),
+              ),
+              const Divider(indent: 68),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        _SettingIcon(
+                          icon: Icons.calendar_view_week_rounded,
+                          color: const Color(0xFF2563EB),
+                        ),
+                        const SizedBox(width: 14),
+                        const Text(
+                          'بداية الأسبوع',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    SegmentedButton<int>(
+                      segments: const <ButtonSegment<int>>[
+                        ButtonSegment<int>(
+                          value: DateTime.saturday,
+                          label: Text('السبت'),
+                        ),
+                        ButtonSegment<int>(
+                          value: DateTime.sunday,
+                          label: Text('الأحد'),
+                        ),
+                        ButtonSegment<int>(
+                          value: DateTime.monday,
+                          label: Text('الإثنين'),
+                        ),
+                      ],
+                      selected: <int>{settings.weekStartDay},
+                      onSelectionChanged: (selection) {
+                        if (selection.isNotEmpty) {
+                          settings.setWeekStartDay(selection.first);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        _SectionLabel(label: 'المظهر والعملة'),
+        Card(
+          child: Column(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        _SettingIcon(
+                          icon: Icons.dark_mode_rounded,
+                          color: const Color(0xFF7C3AED),
+                        ),
+                        const SizedBox(width: 14),
+                        const Text(
+                          'مظهر التطبيق',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    SegmentedButton<ThemeMode>(
+                      segments: const <ButtonSegment<ThemeMode>>[
+                        ButtonSegment<ThemeMode>(
+                          value: ThemeMode.system,
+                          label: Text('تلقائي'),
+                          icon: Icon(Icons.brightness_auto_rounded, size: 17),
+                        ),
+                        ButtonSegment<ThemeMode>(
+                          value: ThemeMode.light,
+                          label: Text('فاتح'),
+                          icon: Icon(Icons.light_mode_rounded, size: 17),
+                        ),
+                        ButtonSegment<ThemeMode>(
+                          value: ThemeMode.dark,
+                          label: Text('داكن'),
+                          icon: Icon(Icons.dark_mode_rounded, size: 17),
+                        ),
+                      ],
+                      selected: <ThemeMode>{settings.themeMode},
+                      onSelectionChanged: (selection) {
+                        if (selection.isNotEmpty) {
+                          settings.setThemeMode(selection.first);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(indent: 68),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        _SettingIcon(
+                          icon: Icons.payments_rounded,
+                          color: const Color(0xFF16A34A),
+                        ),
+                        const SizedBox(width: 14),
+                        const Text(
+                          'العملة',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        ..._presetCurrencies.map((symbol) {
+                          final selected = settings.currencySymbol == symbol;
+                          return ChoiceChip(
+                            label: Text(symbol),
+                            selected: selected,
+                            onSelected: (_) =>
+                                settings.setCurrencySymbol(symbol),
+                          );
+                        }),
+                        ActionChip(
+                          avatar: const Icon(Icons.edit_rounded, size: 16),
+                          label: const Text('مخصصة'),
+                          onPressed: () => _pickCustomCurrency(context),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        _SectionLabel(label: 'البيانات والأقسام'),
+        Card(
+          child: Column(
+            children: <Widget>[
+              ListTile(
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+                ),
+                leading: _SettingIcon(
+                  icon: Icons.category_rounded,
+                  color: const Color(0xFFEA580C),
+                ),
+                title: const Text(
+                  'إدارة الأقسام',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text('إضافة وتعديل وأرشفة أقسام المصروفات'),
+                trailing: const Icon(Icons.chevron_left_rounded),
+                onTap: onOpenCategories,
+              ),
+              const Divider(indent: 68),
+              ListTile(
+                leading: _SettingIcon(
+                  icon: Icons.copy_all_rounded,
+                  color: const Color(0xFF0891B2),
+                ),
+                title: const Text(
+                  'تصدير نسخة احتياطية (JSON)',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text('نسخ كل البيانات والأقسام إلى الحافظة'),
+                onTap: () => _exportBackup(context),
+              ),
+              const Divider(indent: 68),
+              ListTile(
+                shape: const RoundedRectangleBorder(
+                  borderRadius:
+                      BorderRadius.vertical(bottom: Radius.circular(16)),
+                ),
+                leading: _SettingIcon(
+                  icon: Icons.restore_rounded,
+                  color: const Color(0xFFD97706),
+                ),
+                title: const Text(
+                  'استعادة نسخة احتياطية (JSON)',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text('لصق نسخة احتياطية سابقة واسترجاعها'),
+                onTap: () => _importBackup(context),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        _SectionLabel(label: 'تحديثات التطبيق (OTA)'),
+        Card(
+          child: Column(
+            children: <Widget>[
+              ListTile(
+                key: const Key('setting_check_updates_tile'),
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+                ),
+                leading: _SettingIcon(
+                  icon: Icons.system_update_rounded,
+                  color: colors.primary,
+                ),
+                title: const Text(
+                  'التحقق من التحديثات الآن',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  updateProvider.isChecking
+                      ? 'جاري التحقق من توفر إصدار أحدث...'
+                      : 'الإصدار الحالي: v$installedVersion',
+                ),
+                trailing: updateProvider.isChecking
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2.2),
+                      )
+                    : const Icon(Icons.chevron_left_rounded),
+                onTap: updateProvider.isChecking
+                    ? null
+                    : () => _checkForUpdatesNow(context),
+              ),
+              const Divider(indent: 68),
+              SwitchListTile(
+                key: const Key('setting_auto_update_switch'),
+                secondary: _SettingIcon(
+                  icon: Icons.autorenew_rounded,
+                  color: const Color(0xFF0284C7),
+                ),
+                title: const Text(
+                  'التحقق تلقائياً عند فتح التطبيق',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text('فحص صامت في الخلفية عند وجود رابط'),
+                value: settings.autoCheckUpdates,
+                onChanged: (value) => settings.setAutoCheckUpdates(value),
+              ),
+              const Divider(indent: 68),
+              ListTile(
+                key: const Key('setting_update_url_tile'),
+                shape: const RoundedRectangleBorder(
+                  borderRadius:
+                      BorderRadius.vertical(bottom: Radius.circular(16)),
+                ),
+                leading: _SettingIcon(
+                  icon: Icons.link_rounded,
+                  color: const Color(0xFF7C3AED),
+                ),
+                title: const Text(
+                  'رابط مصدر التحديثات',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  settings.updateManifestUrl.trim().isEmpty
+                      ? 'غير محدد (يدعم version.json أو GitHub Releases)'
+                      : settings.updateManifestUrl.trim(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textDirection: settings.updateManifestUrl.trim().isEmpty
+                      ? TextDirection.rtl
+                      : TextDirection.ltr,
+                ),
+                trailing: const Icon(Icons.chevron_left_rounded),
+                onTap: () => _editUpdateUrl(context),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        Card(
+          child: ListTile(
+            leading: _SettingIcon(
+              icon: Icons.info_outline_rounded,
+              color: colors.onSurfaceVariant,
+            ),
+            title: Text(
+              'مصاريفي · الإصدار $installedVersion',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text(
+              'تطبيق يعمل بدون إنترنت ويحفظ بياناتك محلياً على جهازك بأمان.',
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _UpdateUrlDialog extends StatefulWidget {
+  const _UpdateUrlDialog({required this.initialUrl});
+
+  final String initialUrl;
+
+  @override
+  State<_UpdateUrlDialog> createState() => _UpdateUrlDialogState();
+}
+
+class _UpdateUrlDialogState extends State<_UpdateUrlDialog> {
+  late final TextEditingController _controller;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialUrl);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final value = _controller.text.trim();
+    if (value.isNotEmpty) {
+      final uri = Uri.tryParse(value);
+      if (uri == null ||
+          !uri.hasScheme ||
+          (uri.scheme != 'http' && uri.scheme != 'https')) {
+        setState(() => _errorText = 'أدخل رابطاً صحيحاً يبدأ بـ https://');
+        return;
+      }
+    }
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return AlertDialog(
+      title: const Text('رابط مصدر التحديثات'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              'أدخل رابط ملف version.json المباشر أو رابط GitHub Releases API:',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 6),
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Text(
+                'https://api.github.com/repos/OWNER/REPO/releases/latest',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('update_url_field'),
+              controller: _controller,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              textDirection: TextDirection.ltr,
+              onChanged: (_) {
+                if (_errorText != null) setState(() => _errorText = null);
+              },
+              decoration: InputDecoration(
+                labelText: 'الرابط (URL)',
+                hintText: 'https://.../version.json',
+                errorText: _errorText,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        if (_controller.text.isNotEmpty)
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(''),
+            child: const Text('مسح'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton(
+          key: const Key('save_update_url_button'),
+          onPressed: _save,
+          child: const Text('حفظ'),
+        ),
+      ],
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+            ),
+      ),
+    );
+  }
+}
+
+class _SettingIcon extends StatelessWidget {
+  const _SettingIcon({required this.icon, required this.color});
+
+  final IconData icon;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 38,
+      height: 38,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Icon(icon, color: color, size: 20),
+    );
+  }
+}

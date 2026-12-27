@@ -1,0 +1,11 @@
+{
+  "versionCode": 2,
+  "versionName": "1.1.0",
+  "arm64ApkUrl": "https://github.com/awolf651419-dotcom/masarify/releases/download/v1.1.0/masarify-v1.1.0-arm64.apk",
+  "universalApkUrl": "https://github.com/awolf651419-dotcom/masarify/releases/download/v1.1.0/masarify-v1.1.0.apk",
+  "arm64Sha256": "2240cec6de786637d8dee8b21f3b040e09fc960cbd64ed1b81ce15e4e9cb9145",
+  "sha256": "d25736a81a18727df5bccf6ed1b44677dd96e28ecbb5acc378935f7761502c72",
+  "releaseNotes": "إضافة نظام التحديث التلقائي من داخل التطبيق (In-App APK Updater) مع دعم version.json و GitHub Releases وتوقيع ثابت يحافظ على بياناتك في التحديثات القادمة.",
+  "mandatory": false,
+  "publishedAt": "2026-12-26T19:50:00Z"
+}

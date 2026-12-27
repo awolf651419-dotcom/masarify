@@ -1,0 +1,655 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:masarify/core/utils/currency_formatter.dart';
+import 'package:masarify/core/utils/date_period_calculator.dart';
+import 'package:masarify/data/models/expense_filter.dart';
+import 'package:masarify/data/models/expense_model.dart';
+import 'package:masarify/presentation/screens/add_edit_expense_screen.dart';
+import 'package:masarify/presentation/widgets/expense_list_tile.dart';
+import 'package:masarify/presentation/widgets/filter_bottom_sheet.dart';
+import 'package:masarify/presentation/widgets/period_header.dart';
+import 'package:masarify/state/categories_provider.dart';
+import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/settings_provider.dart';
+import 'package:provider/provider.dart';
+
+/// Main expenses dashboard showing period switcher, hero summary card,
+/// Arabic search & filter controls, active filter chips, and grouped list.
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  late final TextEditingController _searchController;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController(
+      text: context.read<ExpensesProvider>().filter.searchQuery,
+    );
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openFilterSheet() async {
+    final expensesProvider = context.read<ExpensesProvider>();
+    final categories = context.read<CategoriesProvider>().allCategories;
+    final currency = context.read<SettingsProvider>().currencySymbol;
+
+    final nextFilter = await FilterBottomSheet.show(
+      context,
+      initialFilter: expensesProvider.filter,
+      categories: categories,
+      currencySymbol: currency,
+    );
+    if (nextFilter != null) {
+      await expensesProvider.updateFilter(nextFilter);
+    }
+  }
+
+  Future<void> _openEditExpense(ExpenseModel expense) async {
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => AddEditExpenseScreen(existing: expense),
+      ),
+    );
+  }
+
+  Future<void> _deleteWithUndo(ExpenseModel expense) async {
+    final id = expense.id;
+    if (id == null) return;
+    final provider = context.read<ExpensesProvider>();
+    await provider.deleteExpense(id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('تم حذف المصروف'),
+          action: SnackBarAction(
+            label: 'تراجع',
+            onPressed: () => provider.restoreExpense(expense),
+          ),
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final expensesProvider = context.watch<ExpensesProvider>();
+    final categoriesProvider = context.watch<CategoriesProvider>();
+    final settings = context.watch<SettingsProvider>();
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final filter = expensesProvider.filter;
+
+    if (_searchController.text != filter.searchQuery &&
+        filter.searchQuery.isEmpty) {
+      _searchController.clear();
+    }
+
+    final grouped = expensesProvider.groupedByDay;
+    final dayEntries = grouped.entries.toList();
+
+    return RefreshIndicator(
+      onRefresh: () async {
+        await categoriesProvider.load();
+        await expensesProvider.loadExpenses();
+      },
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: <Widget>[
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  const PeriodHeader(),
+                  const SizedBox(height: 12),
+                  _HeroSummaryCard(
+                    total: expensesProvider.totalAmount,
+                    count: expensesProvider.transactionCount,
+                    averagePerDay: expensesProvider.averagePerDay,
+                    currencySymbol: settings.currencySymbol,
+                    isDark: isDark,
+                    hasActiveFilter: filter.hasAnyCriteria,
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          key: const Key('search_expenses_field'),
+                          controller: _searchController,
+                          onChanged: (value) =>
+                              expensesProvider.setSearchQuery(value),
+                          decoration: InputDecoration(
+                            hintText: 'ابحث في المصروفات أو الأقسام...',
+                            prefixIcon: const Icon(Icons.search_rounded),
+                            suffixIcon: filter.searchQuery.isNotEmpty
+                                ? IconButton(
+                                    tooltip: 'مسح البحث',
+                                    icon: const Icon(Icons.close_rounded),
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      expensesProvider.setSearchQuery('');
+                                    },
+                                  )
+                                : null,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Badge(
+                        isLabelVisible: filter.activeFilterCount > 0,
+                        label: Text('${filter.activeFilterCount}'),
+                        child: SizedBox(
+                          height: 48,
+                          width: 48,
+                          child: Material(
+                            color: filter.hasActiveFilters
+                                ? colors.primary
+                                : colors.surface,
+                            borderRadius: BorderRadius.circular(14),
+                            child: InkWell(
+                              key: const Key('open_filters_button'),
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: _openFilterSheet,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: filter.hasActiveFilters
+                                        ? colors.primary
+                                        : colors.outlineVariant,
+                                  ),
+                                ),
+                                child: Icon(
+                                  Icons.tune_rounded,
+                                  color: filter.hasActiveFilters
+                                      ? colors.onPrimary
+                                      : colors.onSurface,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (filter.hasActiveFilters) ...<Widget>[
+                    const SizedBox(height: 10),
+                    _ActiveFiltersBar(
+                      filter: filter,
+                      categoriesProvider: categoriesProvider,
+                      currencySymbol: settings.currencySymbol,
+                      onClearAll: () {
+                        expensesProvider.clearFilters(keepSearch: true);
+                      },
+                      onRemoveCategory: (id) =>
+                          expensesProvider.toggleCategoryFilter(id),
+                      onRemoveAmount: () => expensesProvider.updateFilter(
+                        filter.copyWith(
+                          clearMinAmount: true,
+                          clearMaxAmount: true,
+                        ),
+                      ),
+                      onRemoveDateRange: () => expensesProvider.updateFilter(
+                        filter.copyWith(
+                          clearCustomStartDate: true,
+                          clearCustomEndDate: true,
+                        ),
+                      ),
+                      onResetSort: () => expensesProvider.updateFilter(
+                        filter.copyWith(sort: ExpenseSort.newest),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          if (expensesProvider.isLoading && expensesProvider.expenses.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (dayEntries.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: _EmptyExpensesState(
+                hasCriteria: filter.hasAnyCriteria,
+                onClearFilters: () {
+                  _searchController.clear();
+                  expensesProvider.clearFilters(keepSearch: false);
+                },
+              ),
+            )
+          else if (filter.sort == ExpenseSort.highestAmount ||
+              filter.sort == ExpenseSort.lowestAmount)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+              sliver: SliverList.separated(
+                itemCount: expensesProvider.expenses.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (context, index) {
+                  final expense = expensesProvider.expenses[index];
+                  return ExpenseListTile(
+                    expense: expense,
+                    category: categoriesProvider.categoryById(expense.categoryId),
+                    currencySymbol: settings.currencySymbol,
+                    onTap: () => _openEditExpense(expense),
+                    onDelete: () => _deleteWithUndo(expense),
+                  );
+                },
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+              sliver: SliverList.builder(
+                itemCount: dayEntries.length,
+                itemBuilder: (context, groupIndex) {
+                  final entry = dayEntries[groupIndex];
+                  final dayTotal = entry.value.fold<double>(
+                    0.0,
+                    (sum, e) => sum + e.amount,
+                  );
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Text(
+                                DatePeriodCalculator.formatDayHeader(entry.key),
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const Spacer(),
+                              Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: Text(
+                                  CurrencyFormatter.format(
+                                    dayTotal,
+                                    symbol: settings.currencySymbol,
+                                  ),
+                                  style: theme.textTheme.labelLarge?.copyWith(
+                                    color: colors.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        ...entry.value.map(
+                          (expense) => Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: ExpenseListTile(
+                              expense: expense,
+                              category: categoriesProvider
+                                  .categoryById(expense.categoryId),
+                              currencySymbol: settings.currencySymbol,
+                              onTap: () => _openEditExpense(expense),
+                              onDelete: () => _deleteWithUndo(expense),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeroSummaryCard extends StatelessWidget {
+  const _HeroSummaryCard({
+    required this.total,
+    required this.count,
+    required this.averagePerDay,
+    required this.currencySymbol,
+    required this.isDark,
+    required this.hasActiveFilter,
+  });
+
+  final double total;
+  final int count;
+  final double averagePerDay;
+  final String currencySymbol;
+  final bool isDark;
+  final bool hasActiveFilter;
+
+  @override
+  Widget build(BuildContext context) {
+    final gradient = isDark
+        ? const LinearGradient(
+            colors: <Color>[Color(0xFF0F3D3E), Color(0xFF115E59)],
+            begin: AlignmentDirectional.topStart,
+            end: AlignmentDirectional.bottomEnd,
+          )
+        : const LinearGradient(
+            colors: <Color>[Color(0xFF0D9488), Color(0xFF0F766E)],
+            begin: AlignmentDirectional.topStart,
+            end: AlignmentDirectional.bottomEnd,
+          );
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: gradient,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: isDark
+            ? null
+            : <BoxShadow>[
+                BoxShadow(
+                  color: const Color(0xFF0D9488).withValues(alpha: 0.22),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  hasActiveFilter ? 'إجمالي النتائج المصفاة' : 'إجمالي المصروفات',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    color: Color(0xFFCCFBF1),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '$count عملية',
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                CurrencyFormatter.format(total, symbol: currencySymbol),
+                key: const Key('hero_total_amount'),
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  color: Colors.white,
+                  fontSize: 30,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: <Widget>[
+                const Icon(
+                  Icons.trending_up_rounded,
+                  color: Color(0xFF99F6E4),
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                const Flexible(
+                  child: Text(
+                    'المتوسط اليومي:',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      color: Color(0xFFCCFBF1),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                        CurrencyFormatter.format(
+                          averagePerDay,
+                          symbol: currencySymbol,
+                        ),
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ActiveFiltersBar extends StatelessWidget {
+  const _ActiveFiltersBar({
+    required this.filter,
+    required this.categoriesProvider,
+    required this.currencySymbol,
+    required this.onClearAll,
+    required this.onRemoveCategory,
+    required this.onRemoveAmount,
+    required this.onRemoveDateRange,
+    required this.onResetSort,
+  });
+
+  final ExpenseFilter filter;
+  final CategoriesProvider categoriesProvider;
+  final String currencySymbol;
+  final VoidCallback onClearAll;
+  final ValueChanged<int> onRemoveCategory;
+  final VoidCallback onRemoveAmount;
+  final VoidCallback onRemoveDateRange;
+  final VoidCallback onResetSort;
+
+  @override
+  Widget build(BuildContext context) {
+    final chips = <Widget>[];
+
+    for (final catId in filter.categoryIds) {
+      final cat = categoriesProvider.categoryById(catId);
+      if (cat != null) {
+        chips.add(
+          InputChip(
+            avatar: Icon(cat.icon, size: 16, color: cat.color),
+            label: Text(cat.name),
+            onDeleted: () => onRemoveCategory(catId),
+          ),
+        );
+      }
+    }
+
+    if (filter.minAmount != null || filter.maxAmount != null) {
+      final minLabel = filter.minAmount != null
+          ? CurrencyFormatter.formatNumber(filter.minAmount!)
+          : '0';
+      final maxLabel = filter.maxAmount != null
+          ? CurrencyFormatter.formatNumber(filter.maxAmount!)
+          : '∞';
+      chips.add(
+        InputChip(
+          label: Text('$minLabel – $maxLabel $currencySymbol'),
+          onDeleted: onRemoveAmount,
+        ),
+      );
+    }
+
+    if (filter.hasCustomDateRange) {
+      chips.add(
+        InputChip(
+          avatar: const Icon(Icons.date_range_rounded, size: 16),
+          label: const Text('تاريخ مخصص'),
+          onDeleted: onRemoveDateRange,
+        ),
+      );
+    }
+
+    if (filter.sort != ExpenseSort.newest) {
+      chips.add(
+        InputChip(
+          avatar: const Icon(Icons.sort_rounded, size: 16),
+          label: Text(filter.sort.labelAr),
+          onDeleted: onResetSort,
+        ),
+      );
+    }
+
+    chips.add(
+      TextButton(
+        onPressed: onClearAll,
+        child: const Text('مسح الكل'),
+      ),
+    );
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: chips
+            .map((chip) => Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 6),
+                  child: chip,
+                ))
+            .toList(),
+      ),
+    );
+  }
+}
+
+class _EmptyExpensesState extends StatelessWidget {
+  const _EmptyExpensesState({
+    required this.hasCriteria,
+    required this.onClearFilters,
+  });
+
+  final bool hasCriteria;
+  final VoidCallback onClearFilters;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(
+                color: colors.primary.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                hasCriteria
+                    ? Icons.search_off_rounded
+                    : Icons.receipt_long_rounded,
+                size: 36,
+                color: colors.primary,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              hasCriteria
+                  ? 'لا توجد مصروفات مطابقة للبحث أو الفلتر'
+                  : 'لا توجد مصروفات مسجلة في هذه الفترة',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              hasCriteria
+                  ? 'جرّب تعديل كلمات البحث أو مسح الفلاتر النشطة'
+                  : 'اضغط على زر "إضافة مصروف" بالأسفل لتسجيل أول مصروف لك',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            if (hasCriteria) ...<Widget>[
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: onClearFilters,
+                icon: const Icon(Icons.filter_alt_off_rounded),
+                label: const Text('مسح البحث والفلاتر'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
