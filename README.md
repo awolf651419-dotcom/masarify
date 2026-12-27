@@ -110,7 +110,7 @@ lib/
 - **قاعدة البيانات**: Firestore Enterprise المسماة `masarify-db` (مع قواعد الأمان في `firestore.rules`)
 - **المصادقة**: Firebase Auth (Google Sign-In)
 - **مسار النسخ الاحتياطية الخاصة بكل مستخدم**: `/user_backups/{uid}/snapshots/{snapshotId}` (بحد أقصى `900 KB` لكل نسخة)
-- **ملاحظة مهمة لبناء APK مع تسجيل دخول جوجل**: قبل تفعيل Google Sign-In على أجهزة أندرويد الفعلية، أضف بصمة `SHA-1` لمفتاح التوقيع (`masarify-release.jks`) داخل إعدادات تطبيق Android (`com.masarify.app`) في Firebase Console، ثم حدّث ملف `android/app/google-services.json`.
+- **حالة بصمات التوقيع لتسجيل دخول جوجل على أندرويد**: تم تسجيل بصمتَي `SHA-1` و `SHA-256` لمفتاح الإصدار (`masarify-release.jks`) على تطبيق Android (`com.masarify.app`) في Firebase ومزامنة ملف `android/app/google-services.json`. عند اختبار نسخ `debug` محلية، أضف بصمة `SHA-1` الخاصة بمفتاح الـ debug في Firebase Console.
 
 ## كيفية تطوير المشروع وإضافة ميزات جديدة
 

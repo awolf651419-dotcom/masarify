@@ -12,7 +12,20 @@
           "package_name": "com.masarify.app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "825247939116-bp3iqba1sk1sg7mj027ka83h611ra6cn.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.masarify.app",
+            "certificate_hash": "481c9e3cd5be25527175cbfa09ccb8845204d9f6"
+          }
+        },
+        {
+          "client_id": "825247939116-1fj086j1p0sgb448ivo2i58att9ipv48.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyAHWnoYJVZBKxIoh_D1PaVC3-uLMSgKZ6U"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "825247939116-1fj086j1p0sgb448ivo2i58att9ipv48.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
