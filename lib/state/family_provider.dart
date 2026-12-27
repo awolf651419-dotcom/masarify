@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import 'package:flutter/foundation.dart';
 import 'package:masarify/data/cloud/cloud_backend_service.dart';
 import 'package:masarify/data/models/category_model.dart';
@@ -123,11 +124,28 @@ class FamilyProvider extends ChangeNotifier {
       await refreshFamily();
       return true;
     } catch (e) {
-      _errorMessage = 'تعذر تسجيل الدخول بحساب جوجل: $e';
+      _errorMessage = _formatAuthError(e);
       return false;
     } finally {
       _setBusy(false);
     }
+  }
+
+  String _formatAuthError(Object error) {
+    if (error is FirebaseAuthException) {
+      switch (error.code) {
+        case 'web-context-canceled':
+        case 'canceled':
+          return 'تم إلغاء تسجيل الدخول بحساب جوجل.';
+        case 'network-request-failed':
+          return 'تعذر الاتصال بالإنترنت. تأكد من اتصالك بالشبكة وحاول مرة أخرى.';
+        case 'invalid-cert-hash':
+          return 'تعذر التحقق من توقيع التطبيق لدى Firebase (invalid-cert-hash).';
+        case 'operation-not-allowed':
+          return 'تسجيل الدخول بحساب جوجل غير مفعّل في إعدادات Firebase.';
+      }
+    }
+    return 'تعذر تسجيل الدخول بحساب جوجل: $error';
   }
 
   Future<void> signOut() async {

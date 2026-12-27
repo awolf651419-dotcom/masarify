@@ -216,6 +216,17 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
+  Future<bool> _signInWithGoogle(BuildContext context) async {
+    final familyProvider = context.read<FamilyProvider>();
+    final ok = await familyProvider.signInWithGoogle();
+    if (!ok && context.mounted && familyProvider.errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(familyProvider.errorMessage!)),
+      );
+    }
+    return ok;
+  }
+
   Future<void> _uploadCloudBackup(BuildContext context) async {
     final familyProvider = context.read<FamilyProvider>();
     final expensesProvider = context.read<ExpensesProvider>();
@@ -225,7 +236,7 @@ class SettingsScreen extends StatelessWidget {
     final settingsProvider = context.read<SettingsProvider>();
 
     if (!familyProvider.isSignedIn) {
-      final ok = await familyProvider.signInWithGoogle();
+      final ok = await _signInWithGoogle(context);
       if (!ok || !context.mounted) return;
     }
 
@@ -267,7 +278,7 @@ class SettingsScreen extends StatelessWidget {
   Future<void> _openCloudBackupsSheet(BuildContext context) async {
     final familyProvider = context.read<FamilyProvider>();
     if (!familyProvider.isSignedIn) {
-      final ok = await familyProvider.signInWithGoogle();
+      final ok = await _signInWithGoogle(context);
       if (!ok || !context.mounted) return;
     }
     await familyProvider.loadCloudBackups();
@@ -1051,7 +1062,7 @@ class SettingsScreen extends StatelessWidget {
                   trailing: const Icon(Icons.chevron_left_rounded),
                   onTap: familyProvider.isBusy
                       ? null
-                      : () => familyProvider.signInWithGoogle(),
+                      : () => _signInWithGoogle(context),
                 )
               else ...<Widget>[
                 ListTile(
