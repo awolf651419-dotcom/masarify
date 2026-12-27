@@ -1,3 +1,4 @@
+import 'package:masarify/data/models/category_model.dart';
 import 'package:masarify/data/models/period_range.dart';
 
 /// Pace assessment comparing spending percentage against elapsed period days.
@@ -115,4 +116,88 @@ class BudgetCalculator {
       paceStatus: paceStatus,
     );
   }
+
+  /// Evaluates active categories that have a positive `monthlyBudget`, returning
+  /// alerts sorted by severity (`exceeded100`, `warning80`, `safe`) and then by
+  /// highest spending percentage.
+  static List<CategoryBudgetAlert> evaluateCategoryBudgets(
+    List<CategoryModel> categories,
+    Map<int, double> spentByCategoryId,
+  ) {
+    final alerts = <CategoryBudgetAlert>[];
+    for (final cat in categories) {
+      final id = cat.id;
+      if (cat.isArchived || id == null || cat.monthlyBudget <= 0) continue;
+      final spentRaw = spentByCategoryId[id] ?? 0.0;
+      final spent = spentRaw < 0 ? 0.0 : spentRaw;
+      final budget = cat.monthlyBudget;
+      final remaining = budget - spent;
+      final percent = (spent / budget) * 100.0;
+      final CategoryBudgetStatus status;
+      if (percent >= 100.0) {
+        status = CategoryBudgetStatus.exceeded100;
+      } else if (percent >= 80.0) {
+        status = CategoryBudgetStatus.warning80;
+      } else {
+        status = CategoryBudgetStatus.safe;
+      }
+      alerts.add(
+        CategoryBudgetAlert(
+          category: cat,
+          spent: spent,
+          budget: budget,
+          remaining: remaining,
+          percent: percent,
+          status: status,
+        ),
+      );
+    }
+
+    int severityRank(CategoryBudgetStatus status) => switch (status) {
+          CategoryBudgetStatus.exceeded100 => 0,
+          CategoryBudgetStatus.warning80 => 1,
+          CategoryBudgetStatus.safe => 2,
+          CategoryBudgetStatus.noBudget => 3,
+        };
+
+    alerts.sort((a, b) {
+      final rankCmp =
+          severityRank(a.status).compareTo(severityRank(b.status));
+      if (rankCmp != 0) return rankCmp;
+      return b.percent.compareTo(a.percent);
+    });
+    return alerts;
+  }
 }
+
+/// Threshold status for an individual category's monthly spending cap.
+enum CategoryBudgetStatus {
+  noBudget('بدون ميزانية'),
+  safe('ضمن الميزانية'),
+  warning80('اقتربت من السقف'),
+  exceeded100('تجاوزت السقف');
+
+  const CategoryBudgetStatus(this.labelAr);
+
+  final String labelAr;
+}
+
+/// Evaluated budget progress and alert info for one category.
+class CategoryBudgetAlert {
+  const CategoryBudgetAlert({
+    required this.category,
+    required this.spent,
+    required this.budget,
+    required this.remaining,
+    required this.percent,
+    required this.status,
+  });
+
+  final CategoryModel category;
+  final double spent;
+  final double budget;
+  final double remaining;
+  final double percent;
+  final CategoryBudgetStatus status;
+}
+

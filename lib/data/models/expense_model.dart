@@ -15,6 +15,7 @@ class ExpenseModel {
     this.memberRole,
     this.familyId,
     this.remoteId,
+    this.receiptImagePath,
   });
 
   final int? id;
@@ -38,6 +39,9 @@ class ExpenseModel {
   final String? familyId;
   final String? remoteId;
 
+  /// Optional local file path of an attached/scanned receipt image (SQLite v5).
+  final String? receiptImagePath;
+
   ExpenseModel copyWith({
     int? id,
     double? amount,
@@ -55,6 +59,8 @@ class ExpenseModel {
     String? memberRole,
     String? familyId,
     String? remoteId,
+    String? receiptImagePath,
+    bool clearReceiptImagePath = false,
   }) {
     return ExpenseModel(
       id: id ?? this.id,
@@ -73,6 +79,9 @@ class ExpenseModel {
       memberRole: memberRole ?? this.memberRole,
       familyId: familyId ?? this.familyId,
       remoteId: remoteId ?? this.remoteId,
+      receiptImagePath: clearReceiptImagePath
+          ? null
+          : (receiptImagePath ?? this.receiptImagePath),
     );
   }
 
@@ -92,6 +101,7 @@ class ExpenseModel {
       'member_role': memberRole,
       'family_id': familyId,
       'remote_id': remoteId,
+      'receipt_image_path': receiptImagePath,
     };
   }
 
@@ -116,6 +126,7 @@ class ExpenseModel {
       memberRole: map['member_role'] as String?,
       familyId: map['family_id'] as String?,
       remoteId: map['remote_id'] as String?,
+      receiptImagePath: map['receipt_image_path'] as String?,
     );
   }
 
@@ -134,6 +145,7 @@ class ExpenseModel {
         'memberRole': memberRole,
         'familyId': familyId,
         'remoteId': remoteId,
+        'receiptImagePath': receiptImagePath,
       };
 
   factory ExpenseModel.fromJson(Map<String, dynamic> json) {
@@ -154,6 +166,7 @@ class ExpenseModel {
       memberRole: json['memberRole'] as String?,
       familyId: json['familyId'] as String?,
       remoteId: json['remoteId'] as String?,
+      receiptImagePath: json['receiptImagePath'] as String?,
     );
   }
 
@@ -169,7 +182,8 @@ class ExpenseModel {
         other.calculationExpression == calculationExpression &&
         other.date == date &&
         other.memberUid == memberUid &&
-        other.remoteId == remoteId;
+        other.remoteId == remoteId &&
+        other.receiptImagePath == receiptImagePath;
   }
 
   @override
@@ -183,5 +197,6 @@ class ExpenseModel {
         date,
         memberUid,
         remoteId,
+        receiptImagePath,
       );
 }

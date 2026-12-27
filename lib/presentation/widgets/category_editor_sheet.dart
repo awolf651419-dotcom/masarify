@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:masarify/core/constants/category_presets.dart';
+import 'package:masarify/core/utils/arabic_normalizer.dart';
 import 'package:masarify/data/models/category_model.dart';
 
 /// Result returned from [CategoryEditorSheet].
@@ -8,15 +9,17 @@ class CategoryEditorResult {
     required this.name,
     required this.iconKey,
     required this.colorValue,
+    this.monthlyBudget = 0.0,
   });
 
   final String name;
   final String iconKey;
   final int colorValue;
+  final double monthlyBudget;
 }
 
-/// Reusable bottom sheet for adding or editing a category with visual icon
-/// and color pickers.
+/// Reusable bottom sheet for adding or editing a category with visual icon,
+/// color pickers, and optional monthly budget cap.
 class CategoryEditorSheet extends StatefulWidget {
   const CategoryEditorSheet({super.key, this.existing});
 
@@ -40,6 +43,7 @@ class CategoryEditorSheet extends StatefulWidget {
 
 class _CategoryEditorSheetState extends State<CategoryEditorSheet> {
   late TextEditingController _nameController;
+  late TextEditingController _budgetController;
   late String _iconKey;
   late int _colorValue;
   String? _errorText;
@@ -48,6 +52,14 @@ class _CategoryEditorSheetState extends State<CategoryEditorSheet> {
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.existing?.name ?? '');
+    final existingBudget = widget.existing?.monthlyBudget ?? 0.0;
+    _budgetController = TextEditingController(
+      text: existingBudget > 0
+          ? existingBudget.toStringAsFixed(
+              existingBudget == existingBudget.truncateToDouble() ? 0 : 2,
+            )
+          : '',
+    );
     _iconKey = widget.existing?.iconKey ?? 'shopping';
     _colorValue =
         widget.existing?.colorValue ?? CategoryPresets.colorCatalog.first;
@@ -56,6 +68,7 @@ class _CategoryEditorSheetState extends State<CategoryEditorSheet> {
   @override
   void dispose() {
     _nameController.dispose();
+    _budgetController.dispose();
     super.dispose();
   }
 
@@ -65,11 +78,17 @@ class _CategoryEditorSheetState extends State<CategoryEditorSheet> {
       setState(() => _errorText = 'من فضلك اكتب اسم القسم');
       return;
     }
+    final rawBudget =
+        ArabicNormalizer.normalizeDigits(_budgetController.text.trim())
+            .replaceAll(',', '')
+            .replaceAll('٫', '.');
+    final parsedBudget = double.tryParse(rawBudget) ?? 0.0;
     Navigator.of(context).pop(
       CategoryEditorResult(
         name: name,
         iconKey: _iconKey,
         colorValue: _colorValue,
+        monthlyBudget: parsedBudget > 0 ? parsedBudget : 0.0,
       ),
     );
   }
@@ -116,15 +135,31 @@ class _CategoryEditorSheetState extends State<CategoryEditorSheet> {
               key: const Key('category_name_field'),
               controller: _nameController,
               autofocus: !isEditing,
-              textInputAction: TextInputAction.done,
+              textInputAction: TextInputAction.next,
               onChanged: (_) {
                 if (_errorText != null) setState(() => _errorText = null);
               },
-              onSubmitted: (_) => _save(),
               decoration: InputDecoration(
                 labelText: 'اسم القسم',
                 hintText: 'مثال: صيدلية، جيم، ملابس، تبرعات',
                 errorText: _errorText,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: TextField(
+                key: const Key('category_budget_field'),
+                controller: _budgetController,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _save(),
+                decoration: const InputDecoration(
+                  labelText: 'الميزانية الشهرية (اختياري)',
+                  hintText: 'مثال: 2000 (اتركها فارغة بدون سقف)',
+                  prefixIcon: Icon(Icons.savings_outlined),
+                ),
               ),
             ),
             const SizedBox(height: 18),

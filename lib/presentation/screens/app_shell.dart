@@ -1,11 +1,16 @@
+import 'package:masarify/core/update/update_models.dart';
+import 'package:masarify/core/utils/currency_formatter.dart';
+import 'package:masarify/core/widget/home_widget_bridge.dart';
 import 'package:masarify/presentation/screens/add_edit_expense_screen.dart';
 import 'package:masarify/presentation/screens/categories_screen.dart';
 import 'package:masarify/presentation/screens/daily_balance_screen.dart';
 import 'package:masarify/presentation/screens/family_screen.dart';
 import 'package:masarify/presentation/screens/home_screen.dart';
+import 'package:masarify/presentation/screens/recurring_expenses_screen.dart';
 import 'package:masarify/presentation/screens/reports_screen.dart';
 import 'package:masarify/presentation/screens/settings_screen.dart';
 import 'package:masarify/presentation/widgets/update_dialog.dart';
+import 'package:masarify/state/balance_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:masarify/state/update_provider.dart';
@@ -13,8 +18,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 /// Root navigation shell with 5 Arabic tabs (Expenses, Daily Balance, Reports,
-/// Family, Settings), AppBar shortcut to Expense Categories, Dark Mode toggle,
-/// and Add Expense FAB.
+/// Family, Settings), Privacy Mode toggle, Categories shortcut, Dark Mode toggle,
+/// Home Widget syncing/quick-actions, and Add Expense FAB.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -25,6 +30,10 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   int _currentIndex = 0;
   bool _startupCheckScheduled = false;
+  bool _quickActionListenerAttached = false;
+  bool _handlingQuickAction = false;
+  HomeWidgetBridge? _widgetBridge;
+  String? _lastWidgetSignature;
 
   static const List<String> _titles = <String>[
     'مصاريفي',
@@ -43,20 +52,61 @@ class _AppShellState extends State<AppShell> {
         _scheduleStartupUpdateCheck(settings);
       }
     }
+    if (!_quickActionListenerAttached) {
+      _quickActionListenerAttached = true;
+      _widgetBridge = context.read<HomeWidgetBridge>();
+      _widgetBridge?.setQuickActionListener(_handleQuickAction);
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        final pending = await _widgetBridge?.consumePendingAction();
+        if (pending != null && pending.isNotEmpty && mounted) {
+          await _handleQuickAction(pending);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _widgetBridge?.setQuickActionListener(null);
+    super.dispose();
+  }
+
+  Future<void> _handleQuickAction(String action) async {
+    if (!mounted || _handlingQuickAction) return;
+    _handlingQuickAction = true;
+    try {
+      switch (action) {
+        case 'add_expense':
+          setState(() => _currentIndex = 0);
+          await _openAddExpense(startWithCalculator: false);
+          break;
+        case 'add_expense_calc':
+          setState(() => _currentIndex = 0);
+          await _openAddExpense(startWithCalculator: true);
+          break;
+        case 'daily_balance':
+          setState(() => _currentIndex = 1);
+          break;
+      }
+    } finally {
+      _handlingQuickAction = false;
+    }
   }
 
   void _scheduleStartupUpdateCheck(SettingsProvider settings) {
     _startupCheckScheduled = true;
     final updateProvider = context.read<UpdateProvider>();
-    if (!settings.autoCheckUpdates ||
-        settings.updateManifestUrl.trim().isEmpty ||
-        updateProvider.hasRunAutoCheck) {
+    final effectiveUrl = settings.updateManifestUrl.trim().isEmpty
+        ? kDefaultUpdateManifestUrl
+        : settings.updateManifestUrl.trim();
+    if (!settings.autoCheckUpdates || updateProvider.hasRunAutoCheck) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final result = await updateProvider.checkForUpdates(
-        settings.updateManifestUrl,
+        effectiveUrl,
         silent: true,
       );
       if (!mounted || !result.hasUpdate) return;
@@ -64,10 +114,12 @@ class _AppShellState extends State<AppShell> {
     });
   }
 
-  Future<void> _openAddExpense() async {
+  Future<void> _openAddExpense({bool startWithCalculator = false}) async {
     await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
-        builder: (_) => const AddEditExpenseScreen(),
+        builder: (_) => AddEditExpenseScreen(
+          startWithCalculator: startWithCalculator,
+        ),
       ),
     );
   }
@@ -83,28 +135,102 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  Future<void> _openRecurringScreen() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const RecurringExpensesScreen(),
+      ),
+    );
+  }
+
   void _jumpToCategoryExpenses(int categoryId) {
     context.read<ExpensesProvider>().filterByCategory(categoryId);
     setState(() => _currentIndex = 0);
+  }
+
+  void _syncWidgetSummaryIfNeeded({
+    required double todayTotal,
+    required double monthTotal,
+    required double netBalance,
+    required String currency,
+    required bool privacyMode,
+  }) {
+    final todayStr = CurrencyFormatter.format(
+      todayTotal,
+      symbol: currency,
+      respectPrivacy: false,
+    );
+    final monthStr = CurrencyFormatter.format(
+      monthTotal,
+      symbol: currency,
+      respectPrivacy: false,
+    );
+    final netStr = CurrencyFormatter.format(
+      netBalance,
+      symbol: currency,
+      respectPrivacy: false,
+    );
+    final sig = '$todayStr|$monthStr|$netStr|$currency|$privacyMode';
+    if (sig == _lastWidgetSignature) return;
+    _lastWidgetSignature = sig;
+    final bridge = _widgetBridge;
+    if (bridge == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      bridge.updateWidgetSummary(
+        todayTotal: todayStr,
+        monthTotal: monthStr,
+        netBalance: netStr,
+        currency: currency,
+        privacyMode: privacyMode,
+      );
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final brightness = Theme.of(context).brightness;
     final isDark = brightness == Brightness.dark;
+    final settings = context.watch<SettingsProvider>();
+    final expenses = context.watch<ExpensesProvider>();
+    final balance = context.watch<BalanceProvider>();
+
+    _syncWidgetSummaryIfNeeded(
+      todayTotal: expenses.todayTotal,
+      monthTotal: expenses.totalAmount,
+      netBalance: balance.latestSnapshot?.finalNetTotal ?? 0.0,
+      currency: settings.currencySymbol,
+      privacyMode: settings.privacyModeEnabled,
+    );
 
     final pages = <Widget>[
-      const HomeScreen(),
+      HomeScreen(onOpenRecurring: _openRecurringScreen),
       const DailyBalanceScreen(),
       ReportsScreen(onCategorySelected: _jumpToCategoryExpenses),
       const FamilyScreen(),
-      SettingsScreen(onOpenCategories: _openCategoriesScreen),
+      SettingsScreen(
+        onOpenCategories: _openCategoriesScreen,
+        onOpenRecurring: _openRecurringScreen,
+      ),
     ];
 
     return Scaffold(
       appBar: AppBar(
         title: Text(_titles[_currentIndex]),
         actions: <Widget>[
+          IconButton(
+            key: const Key('appbar_privacy_toggle'),
+            tooltip: settings.privacyModeEnabled
+                ? 'إظهار الأرقام'
+                : 'وضع الخصوصية (إخفاء الأرقام)',
+            icon: Icon(
+              settings.privacyModeEnabled
+                  ? Icons.visibility_off_rounded
+                  : Icons.visibility_rounded,
+            ),
+            onPressed: () {
+              context.read<SettingsProvider>().togglePrivacyMode();
+            },
+          ),
           IconButton(
             key: const Key('appbar_categories_button'),
             tooltip: 'أقسام المصروفات',
@@ -130,7 +256,7 @@ class _AppShellState extends State<AppShell> {
       floatingActionButton: (_currentIndex == 0 || _currentIndex == 2)
           ? FloatingActionButton.extended(
               key: const Key('fab_add_expense'),
-              onPressed: _openAddExpense,
+              onPressed: () => _openAddExpense(),
               icon: const Icon(Icons.add_rounded),
               label: const Text(
                 'إضافة مصروف',

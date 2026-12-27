@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:masarify/core/update/update_models.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -22,6 +23,8 @@ class AppSettings {
     this.dailyBalanceReminderEnabled = false,
     this.dailyBalanceReminderHour = 21,
     this.dailyBalanceReminderMinute = 0,
+    this.privacyModeEnabled = false,
+    this.assetRates = const <String, double>{},
   });
 
   final ThemeMode themeMode;
@@ -35,7 +38,7 @@ class AppSettings {
   /// Currency label shown next to amounts (e.g. `ج.م`, `ر.س`, `$`).
   final String currencySymbol;
 
-  /// URL of `version.json` or GitHub Releases API (`.../releases/latest`).
+  /// Internal OTA manifest URL (hidden from user-facing UI).
   final String updateManifestUrl;
 
   /// Whether to check silently for updates once on app startup.
@@ -77,6 +80,12 @@ class AppSettings {
   /// Minute (0..59) of the daily balance reminder.
   final int dailyBalanceReminderMinute;
 
+  /// Whether monetary values are masked across the UI (`••••`).
+  final bool privacyModeEnabled;
+
+  /// User-configured conversion rates for foreign currencies and gold karats.
+  final Map<String, double> assetRates;
+
   bool get hasAppLockPin =>
       appLockPinHash.isNotEmpty && appLockPinSalt.isNotEmpty;
 
@@ -99,6 +108,8 @@ class AppSettings {
     bool? dailyBalanceReminderEnabled,
     int? dailyBalanceReminderHour,
     int? dailyBalanceReminderMinute,
+    bool? privacyModeEnabled,
+    Map<String, double>? assetRates,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -126,6 +137,8 @@ class AppSettings {
       dailyBalanceReminderMinute:
           (dailyBalanceReminderMinute ?? this.dailyBalanceReminderMinute)
               .clamp(0, 59),
+      privacyModeEnabled: privacyModeEnabled ?? this.privacyModeEnabled,
+      assetRates: assetRates ?? this.assetRates,
     );
   }
 
@@ -140,6 +153,8 @@ class AppSettings {
         'dailyBalanceReminderEnabled': dailyBalanceReminderEnabled,
         'dailyBalanceReminderHour': dailyBalanceReminderHour,
         'dailyBalanceReminderMinute': dailyBalanceReminderMinute,
+        'privacyModeEnabled': privacyModeEnabled,
+        'assetRates': assetRates,
       };
 
   @override
@@ -163,11 +178,13 @@ class AppSettings {
         other.appLockTimeoutSeconds == appLockTimeoutSeconds &&
         other.dailyBalanceReminderEnabled == dailyBalanceReminderEnabled &&
         other.dailyBalanceReminderHour == dailyBalanceReminderHour &&
-        other.dailyBalanceReminderMinute == dailyBalanceReminderMinute;
+        other.dailyBalanceReminderMinute == dailyBalanceReminderMinute &&
+        other.privacyModeEnabled == privacyModeEnabled &&
+        mapEquals(other.assetRates, assetRates);
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll(<Object?>[
         themeMode,
         monthStartDay,
         weekStartDay,
@@ -186,5 +203,7 @@ class AppSettings {
         dailyBalanceReminderEnabled,
         dailyBalanceReminderHour,
         dailyBalanceReminderMinute,
-      );
+        privacyModeEnabled,
+        ...assetRates.entries.map((e) => Object.hash(e.key, e.value)),
+      ]);
 }

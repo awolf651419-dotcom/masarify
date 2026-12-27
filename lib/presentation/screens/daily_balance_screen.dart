@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
+import 'package:masarify/core/constants/asset_units.dart';
 import 'package:masarify/core/constants/category_presets.dart';
 import 'package:masarify/core/export/balance_report_exporter.dart';
 import 'package:masarify/core/export/export_platform_bridge.dart';
@@ -97,6 +98,8 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
           a.statementDay,
           a.targetAmount,
           a.investedCapital,
+          a.unitCode,
+          a.unitRate,
         ),
       ),
     );
@@ -144,9 +147,15 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
           _amountControllers.putIfAbsent(id, TextEditingController.new);
 
       if (entry != null) {
-        final isNeg = acc.allowsNegative && entry.amount < 0;
+        final displayVal = acc.isForeignOrGold
+            ? (entry.unitQuantity ??
+                (entry.unitRateSnapshot > 0
+                    ? entry.amount / entry.unitRateSnapshot
+                    : entry.amount))
+            : entry.amount;
+        final isNeg = acc.allowsNegative && displayVal < 0;
         _negativeFlags[id] = isNeg;
-        amountCtrl.text = _formatPlain(entry.amount);
+        amountCtrl.text = _formatPlain(displayVal);
       } else {
         _negativeFlags[id] = false;
         amountCtrl.text = '';
@@ -245,25 +254,44 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
   ({
     Map<int, double> amounts,
     Map<int, double> limits,
+    Map<int, double> unitQuantities,
+    Map<int, double> unitRates,
     double totalWithoutCard,
     double totalCardDebt,
     double finalNet,
-  }) _computeLiveTotals(List<BalanceAccount> accounts) {
+  }) _computeLiveTotals(
+    List<BalanceAccount> accounts,
+    Map<String, double> globalRates,
+  ) {
     final amounts = <int, double>{};
     final limits = <int, double>{};
+    final unitQuantities = <int, double>{};
+    final unitRates = <int, double>{};
     double withoutCard = 0.0;
     double cardDebt = 0.0;
 
     for (final acc in accounts) {
       final id = acc.id;
       if (id == null) continue;
-      final rawAmount = _parseAmount(_amountControllers[id]?.text ?? '');
-      final signedAmount = acc.allowsNegative
-          ? ((_negativeFlags[id] == true && rawAmount > 0)
-              ? -rawAmount
-              : rawAmount)
-          : rawAmount;
-      amounts[id] = signedAmount;
+      final rawQty = _parseAmount(_amountControllers[id]?.text ?? '');
+      final signedQty = acc.allowsNegative
+          ? ((_negativeFlags[id] == true && rawQty > 0) ? -rawQty : rawQty)
+          : rawQty;
+
+      final double baseAmount;
+      if (acc.isForeignOrGold) {
+        final rate = AssetUnits.effectiveRate(
+          acc.unitCode,
+          globalRates,
+          fallbackRate: acc.unitRate,
+        );
+        unitQuantities[id] = signedQty;
+        unitRates[id] = rate;
+        baseAmount = signedQty * rate;
+      } else {
+        baseAmount = signedQty;
+      }
+      amounts[id] = baseAmount;
 
       if (acc.isCreditCard) {
         final limitText = _limitControllers[id]?.text ?? '';
@@ -272,19 +300,31 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
             : acc.creditLimit;
         limits[id] = limit;
         if (limit > 0) {
-          cardDebt += math.max(0.0, limit - signedAmount);
+          cardDebt += math.max(0.0, limit - baseAmount);
         }
       } else {
-        withoutCard += signedAmount;
+        withoutCard += baseAmount;
       }
     }
 
     return (
       amounts: amounts,
       limits: limits,
+      unitQuantities: unitQuantities,
+      unitRates: unitRates,
       totalWithoutCard: withoutCard,
       totalCardDebt: cardDebt,
       finalNet: withoutCard - cardDebt,
+    );
+  }
+
+  Future<void> _openAssetRatesSheet(BuildContext context) async {
+    final settings = context.read<SettingsProvider>();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _AssetRatesSheet(initialRates: settings.assetRates),
     );
   }
 
@@ -325,11 +365,14 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
     BuildContext context,
     BalanceProvider provider,
   ) async {
-    final live = _computeLiveTotals(provider.activeAccounts);
+    final globalRates = context.read<SettingsProvider>().assetRates;
+    final live = _computeLiveTotals(provider.activeAccounts, globalRates);
     await provider.saveDailyBalance(
       date: provider.selectedDate,
       amountsByAccountId: live.amounts,
       creditLimitsByAccountId: live.limits,
+      unitQuantitiesByAccountId: live.unitQuantities,
+      unitRatesByAccountId: live.unitRates,
       note: _noteController.text,
     );
     if (!context.mounted) return;
@@ -537,6 +580,8 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
       targetAmount: res.targetAmount,
       targetDate: res.targetDate,
       investedCapital: res.investedCapital,
+      unitCode: res.unitCode,
+      unitRate: res.unitRate,
     );
   }
 
@@ -564,6 +609,8 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
         targetDate: res.targetDate,
         clearTargetDate: res.targetDate == null,
         investedCapital: res.investedCapital,
+        unitCode: res.unitCode,
+        unitRate: res.unitRate,
       ),
     );
   }
@@ -699,7 +746,8 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
     final colors = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final accounts = provider.activeAccounts;
-    final live = _computeLiveTotals(accounts);
+    final globalRates = settingsProvider.assetRates;
+    final live = _computeLiveTotals(accounts, globalRates);
     final prevSnap = provider.previousSnapshotBefore(provider.selectedDateKey);
     final deltaVsPrev =
         prevSnap != null ? (live.finalNet - prevSnap.finalNetTotal) : null;
@@ -1037,7 +1085,17 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
             currencySymbol: currency,
           ),
         ],
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton.icon(
+            key: const Key('open_asset_rates_button'),
+            onPressed: () => _openAssetRatesSheet(context),
+            icon: const Icon(Icons.currency_exchange_rounded, size: 18),
+            label: const Text('أسعار الصرف والذهب'),
+          ),
+        ),
+        const SizedBox(height: 10),
         if (accounts.isEmpty)
           const Card(
             child: Padding(
@@ -1057,6 +1115,16 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
                 ? _limitControllers.putIfAbsent(id, TextEditingController.new)
                 : null;
             final isNeg = _negativeFlags[id] == true;
+            final isPrivacy = settingsProvider.privacyModeEnabled;
+            final unitInfo = AssetUnits.byCode(acc.unitCode);
+            final isConverted = acc.isForeignOrGold;
+            final effectiveRate = isConverted
+                ? AssetUnits.effectiveRate(
+                    acc.unitCode,
+                    globalRates,
+                    fallbackRate: acc.unitRate,
+                  )
+                : 1.0;
             final availableVal = _parseAmount(amountCtrl.text);
             final limitVal = acc.isCreditCard
                 ? (limitCtrl!.text.trim().isNotEmpty
@@ -1124,9 +1192,14 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
-                                if (acc.kind != BalanceAccountKind.asset)
+                                if (acc.kind != BalanceAccountKind.asset ||
+                                    isConverted)
                                   Text(
-                                    acc.kind.labelAr,
+                                    [
+                                      if (acc.kind != BalanceAccountKind.asset)
+                                        acc.kind.labelAr,
+                                      if (isConverted) unitInfo.labelAr,
+                                    ].join(' · '),
                                     style: theme.textTheme.labelSmall?.copyWith(
                                       color: acc.color,
                                       fontWeight: FontWeight.w600,
@@ -1188,6 +1261,7 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
                           child: TextField(
                             key: Key('card_limit_field_$id'),
                             controller: limitCtrl,
+                            obscureText: isPrivacy,
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
@@ -1205,6 +1279,7 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
                           child: TextField(
                             key: Key('card_available_field_$id'),
                             controller: amountCtrl,
+                            obscureText: isPrivacy,
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
@@ -1334,6 +1409,7 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
                                 child: TextField(
                                   key: Key('balance_amount_field_$id'),
                                   controller: amountCtrl,
+                                  obscureText: isPrivacy,
                                   keyboardType:
                                       const TextInputType.numberWithOptions(
                                     decimal: true,
@@ -1347,7 +1423,9 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
                                     }
                                   },
                                   decoration: InputDecoration(
-                                    labelText: 'القيمة ($currency)',
+                                    labelText: isConverted
+                                        ? 'الكمية (${unitInfo.labelAr})'
+                                        : 'القيمة ($currency)',
                                     hintText: '0',
                                     isDense: true,
                                   ),
@@ -1362,14 +1440,38 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
                           child: TextField(
                             key: Key('balance_amount_field_$id'),
                             controller: amountCtrl,
+                            obscureText: isPrivacy,
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
                             onChanged: (_) => setState(() {}),
                             decoration: InputDecoration(
-                              labelText: 'الرصيد ($currency)',
+                              labelText: isConverted
+                                  ? 'الكمية (${unitInfo.labelAr})'
+                                  : 'الرصيد ($currency)',
                               hintText: '0',
                               isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (isConverted) ...<Widget>[
+                        const SizedBox(height: 8),
+                        Container(
+                          key: Key('converted_value_$id'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.primary.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '≈ ${CurrencyFormatter.format(signedVal, symbol: currency)} · السعر: ${CurrencyFormatter.formatNumber(effectiveRate)}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colors.primary,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
@@ -2236,6 +2338,12 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
                                 Text(
                                   () {
                                     final parts = <String>[acc.kind.labelAr];
+                                    if (acc.isForeignOrGold) {
+                                      parts.add(
+                                        AssetUnits.byCode(acc.unitCode)
+                                            .shortUnit,
+                                      );
+                                    }
                                     if (acc.isCreditCard && acc.creditLimit > 0) {
                                       parts.add(
                                         'الحد: ${CurrencyFormatter.formatCompact(acc.creditLimit)}',
@@ -2808,4 +2916,110 @@ class _UpcomingObligationsCard extends StatelessWidget {
     );
   }
 }
+
+class _AssetRatesSheet extends StatefulWidget {
+  const _AssetRatesSheet({required this.initialRates});
+
+  final Map<String, double> initialRates;
+
+  @override
+  State<_AssetRatesSheet> createState() => _AssetRatesSheetState();
+}
+
+class _AssetRatesSheetState extends State<_AssetRatesSheet> {
+  final Map<String, TextEditingController> _controllers =
+      <String, TextEditingController>{};
+
+  @override
+  void initState() {
+    super.initState();
+    for (final unit in AssetUnits.convertible) {
+      final rate = AssetUnits.effectiveRate(unit.code, widget.initialRates);
+      _controllers[unit.code] = TextEditingController(
+        text: rate.toStringAsFixed(rate == rate.truncateToDouble() ? 0 : 2),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final next = <String, double>{};
+    for (final unit in AssetUnits.convertible) {
+      final raw = ArabicNormalizer.normalizeDigits(
+        _controllers[unit.code]?.text.trim() ?? '',
+      ).replaceAll(',', '').replaceAll('٫', '.');
+      final parsed = double.tryParse(raw);
+      if (parsed != null && parsed > 0) {
+        next[unit.code] = parsed;
+      }
+    }
+    await context.read<SettingsProvider>().setAssetRates(next);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final currency = context.watch<SettingsProvider>().currencySymbol;
+    final viewInsets = MediaQuery.of(context).viewInsets;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + viewInsets.bottom),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              'أسعار الصرف والذهب (مقابل $currency)',
+              style: theme.textTheme.titleLarge,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'تُستخدم هذه الأسعار لتحويل أرصدة العملات الأجنبية وعيارات الذهب تلقائياً إلى عملة التطبيق.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            ...AssetUnits.convertible.map((unit) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: TextField(
+                    key: Key('asset_rate_field_${unit.code}'),
+                    controller: _controllers[unit.code],
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: '${unit.labelAr} ($currency)',
+                      hintText: unit.defaultRate.toString(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              );
+            }),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              key: const Key('save_asset_rates_button'),
+              onPressed: _save,
+              icon: const Icon(Icons.check_rounded),
+              label: const Text('حفظ الأسعار'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 

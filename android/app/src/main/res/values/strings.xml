@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_add_expense">+ مصروف سريع</string>
+    <string name="shortcut_add_expense_long">إضافة مصروف جديد</string>
+    <string name="shortcut_calc_expense">آلة حاسبة ومصروف</string>
+    <string name="shortcut_calc_expense_long">إضافة مصروف بالآلة الحاسبة</string>
+    <string name="shortcut_daily_balance">الرصيد اليومي</string>
+    <string name="shortcut_daily_balance_long">فتح صفحة الرصيد اليومي</string>
+    <string name="widget_description">عرض ملخص مصروفات اليوم والشهر والرصيد الصافي مع تسجيل سريع</string>
+</resources>

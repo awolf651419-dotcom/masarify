@@ -299,6 +299,18 @@ class ReportsScreen extends StatelessWidget {
                 else
                   ...breakdown.map((item) {
                     final cat = item.category;
+                    final hasBudget = cat.monthlyBudget > 0;
+                    final budgetRatio =
+                        hasBudget ? (item.total / cat.monthlyBudget) : 0.0;
+                    final isExceeded = hasBudget && budgetRatio >= 1.0;
+                    final isWarning =
+                        hasBudget && !isExceeded && budgetRatio >= 0.8;
+                    final barColor = isExceeded
+                        ? colors.error
+                        : (isWarning ? const Color(0xFFD97706) : cat.color);
+                    final barValue = hasBudget
+                        ? budgetRatio.clamp(0.0, 1.0)
+                        : (item.percentage / 100.0).clamp(0.0, 1.0);
                     return InkWell(
                       borderRadius: BorderRadius.circular(12),
                       onTap: cat.id == null
@@ -363,15 +375,57 @@ class ReportsScreen extends StatelessWidget {
                                 ),
                               ],
                             ),
+                            if (hasBudget) ...<Widget>[
+                              const SizedBox(height: 5),
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Text(
+                                      'الميزانية: ${CurrencyFormatter.format(item.total, symbol: currency)} / ${CurrencyFormatter.format(cat.monthlyBudget, symbol: currency)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          theme.textTheme.labelSmall?.copyWith(
+                                        color: barColor,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: barColor.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      isExceeded
+                                          ? 'تجاوز (${(budgetRatio * 100).toStringAsFixed(0)}%)'
+                                          : isWarning
+                                              ? 'تحذير (${(budgetRatio * 100).toStringAsFixed(0)}%)'
+                                              : '${(budgetRatio * 100).toStringAsFixed(0)}%',
+                                      style:
+                                          theme.textTheme.labelSmall?.copyWith(
+                                        color: barColor,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: 6),
                             ClipRRect(
                               borderRadius: BorderRadius.circular(6),
                               child: LinearProgressIndicator(
-                                value: (item.percentage / 100.0).clamp(0.0, 1.0),
+                                value: barValue,
                                 minHeight: 6,
                                 backgroundColor:
                                     colors.surfaceContainerHighest,
-                                color: cat.color,
+                                color: barColor,
                               ),
                             ),
                           ],

@@ -1,6 +1,11 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:masarify/core/receipts/receipt_parser.dart';
+import 'package:masarify/core/receipts/receipt_platform_bridge.dart';
 import 'package:masarify/core/utils/arabic_normalizer.dart';
 import 'package:masarify/core/utils/calculator_engine.dart';
+import 'package:masarify/core/utils/currency_formatter.dart';
 import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/data/models/expense_model.dart';
 import 'package:masarify/presentation/widgets/calculator_pad.dart';
@@ -12,18 +17,21 @@ import 'package:masarify/state/settings_provider.dart';
 import 'package:provider/provider.dart';
 
 /// Full-screen form for adding a new expense or editing an existing one,
-/// featuring an inline arithmetic calculator and inline category creation.
+/// featuring an inline arithmetic calculator, receipt scanning/OCR, and inline
+/// category creation.
 class AddEditExpenseScreen extends StatefulWidget {
   const AddEditExpenseScreen({
     super.key,
     this.existing,
     this.initialAmount,
     this.initialTitle,
+    this.startWithCalculator = false,
   });
 
   final ExpenseModel? existing;
   final double? initialAmount;
   final String? initialTitle;
+  final bool startWithCalculator;
 
   @override
   State<AddEditExpenseScreen> createState() => _AddEditExpenseScreenState();
@@ -37,10 +45,14 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
 
   bool _showCalculator = false;
   bool _isSaving = false;
+  bool _isScanningReceipt = false;
   bool _updatingAmountProgrammatically = false;
   int? _selectedCategoryId;
   DateTime _selectedDate = DateTime.now();
   String? _savedExpression;
+  String? _receiptImagePath;
+  List<double> _ocrCandidates = const <double>[];
+  String? _ocrStatusMessage;
   String? _amountError;
   String? _categoryError;
 
@@ -57,11 +69,13 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
       _selectedCategoryId = existing.categoryId;
       _selectedDate = existing.date;
       _savedExpression = existing.calculationExpression;
+      _receiptImagePath = existing.receiptImagePath;
       _calcEngine.setInitialAmount(
         existing.amount,
         existingExpression: existing.calculationExpression,
       );
     } else {
+      _showCalculator = widget.startWithCalculator;
       final initialAmount = widget.initialAmount;
       if (initialAmount != null && initialAmount > 0) {
         _setAmountText(CalculatorEngine.formatValue(initialAmount));
@@ -93,6 +107,101 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
       TextPosition(offset: value.length),
     );
     _updatingAmountProgrammatically = false;
+  }
+
+  Future<void> _scanReceipt({required bool fromCamera}) async {
+    if (_isScanningReceipt) return;
+    final bridge = context.read<ReceiptPlatformBridge>();
+    setState(() {
+      _isScanningReceipt = true;
+      _ocrStatusMessage = null;
+    });
+    try {
+      final path = fromCamera
+          ? await bridge.captureReceiptImage()
+          : await bridge.pickReceiptImage();
+      if (!mounted) return;
+      if (path == null || path.trim().isEmpty) {
+        setState(() => _isScanningReceipt = false);
+        return;
+      }
+      final rawText = await bridge.recognizeText(path);
+      if (!mounted) return;
+      final parsed = ReceiptParser.parse(rawText);
+      setState(() {
+        _receiptImagePath = path;
+        _ocrCandidates = parsed.candidateAmounts;
+        if (parsed.detectedAmount != null && parsed.detectedAmount! > 0) {
+          _setAmountText(CalculatorEngine.formatValue(parsed.detectedAmount!));
+          _calcEngine.setInitialAmount(parsed.detectedAmount!);
+          _savedExpression = null;
+          _amountError = null;
+        }
+        if (_titleController.text.trim().isEmpty &&
+            parsed.detectedTitle != null &&
+            parsed.detectedTitle!.trim().isNotEmpty) {
+          _titleController.text = parsed.detectedTitle!.trim();
+        }
+        if (parsed.detectedDate != null) {
+          _selectedDate = DateTime(
+            parsed.detectedDate!.year,
+            parsed.detectedDate!.month,
+            parsed.detectedDate!.day,
+            _selectedDate.hour,
+            _selectedDate.minute,
+          );
+        }
+        _ocrStatusMessage = parsed.detectedAmount != null
+            ? 'تمت قراءة الفاتورة بنجاح! راجع المبلغ أو اختر من القيم المقترحة.'
+            : 'تم إرفاق الصورة. لم يُرصد إجمالي واضح — أدخل المبلغ يدوياً.';
+        _isScanningReceipt = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isScanningReceipt = false;
+        _ocrStatusMessage = 'تعذر قراءة الصورة حالياً.';
+      });
+    }
+  }
+
+  void _openReceiptPreview() {
+    final path = _receiptImagePath;
+    if (path == null || path.isEmpty) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            AppBar(
+              title: const Text('صورة الإيصال'),
+              automaticallyImplyLeading: false,
+              actions: <Widget>[
+                IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+              ],
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 500),
+              child: InteractiveViewer(
+                child: Image.file(
+                  File(path),
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Icon(Icons.broken_image_outlined, size: 64),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _toggleCalculator() {
@@ -185,6 +294,7 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
           name: result.name,
           iconKey: result.iconKey,
           colorValue: result.colorValue,
+          monthlyBudget: result.monthlyBudget,
         );
     setState(() {
       _selectedCategoryId = created.id;
@@ -249,6 +359,8 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
               : settings.activeFamilyId,
           memberRole: settings.familyRole.key,
           memberName: settings.userDisplayName,
+          receiptImagePath: _receiptImagePath,
+          clearReceiptImagePath: _receiptImagePath == null,
         );
         await expensesProvider.updateExpense(updated);
         savedExpense = updated;
@@ -260,6 +372,7 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
           note: _noteController.text.trim(),
           calculationExpression: _savedExpression,
           date: _selectedDate,
+          receiptImagePath: _receiptImagePath,
         );
       }
 
@@ -272,6 +385,24 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
           role: settings.familyRole,
         );
       }
+
+      if (mounted && cat != null && cat.id != null && cat.monthlyBudget > 0) {
+        final spent = expensesProvider.spentByCategoryId[cat.id!] ?? 0.0;
+        final pct = (spent / cat.monthlyBudget) * 100.0;
+        if (pct >= 80.0) {
+          final isExceeded = pct >= 100.0;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isExceeded
+                    ? 'تنبيه: تجاوزت ميزانية قسم "${cat.name}" (${pct.toStringAsFixed(0)}%)'
+                    : 'تنبيه: وصلت إلى ${pct.toStringAsFixed(0)}% من ميزانية قسم "${cat.name}"',
+              ),
+            ),
+          );
+        }
+      }
+
       if (mounted) Navigator.of(context).pop(true);
     } finally {
       if (mounted) setState(() => _isSaving = false);
@@ -641,6 +772,209 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
                         alignLabelWithHint: true,
                       ),
                     ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            // Receipt OCR & attachment card
+            Card(
+              key: const Key('receipt_section_card'),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Icon(
+                          Icons.document_scanner_rounded,
+                          size: 20,
+                          color: colors.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'الفاتورة / مسح ضوئي (OCR)',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            key: const Key('scan_receipt_camera_button'),
+                            onPressed: _isScanningReceipt
+                                ? null
+                                : () => _scanReceipt(fromCamera: true),
+                            icon: const Icon(
+                              Icons.camera_alt_outlined,
+                              size: 18,
+                            ),
+                            label: const Text(
+                              'تصوير فاتورة',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            key: const Key('pick_receipt_gallery_button'),
+                            onPressed: _isScanningReceipt
+                                ? null
+                                : () => _scanReceipt(fromCamera: false),
+                            icon: const Icon(
+                              Icons.photo_library_outlined,
+                              size: 18,
+                            ),
+                            label: const Text(
+                              'من المعرض',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_isScanningReceipt) ...<Widget>[
+                      const SizedBox(height: 10),
+                      const Row(
+                        children: <Widget>[
+                          SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text('جاري قراءة بيانات الفاتورة...'),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (_ocrStatusMessage != null) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Text(
+                        _ocrStatusMessage!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                    if (_ocrCandidates.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Text(
+                        'مبالغ مقترحة من الفاتورة:',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: List<Widget>.generate(
+                          _ocrCandidates.length,
+                          (idx) {
+                            final candidate = _ocrCandidates[idx];
+                            return ActionChip(
+                              key: Key('ocr_amount_chip_$idx'),
+                              label: Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: Text(
+                                  CurrencyFormatter.format(
+                                    candidate,
+                                    symbol: currency,
+                                  ),
+                                ),
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _setAmountText(
+                                    CalculatorEngine.formatValue(candidate),
+                                  );
+                                  _calcEngine.setInitialAmount(candidate);
+                                  _savedExpression = null;
+                                  _amountError = null;
+                                });
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                    if (_receiptImagePath != null &&
+                        _receiptImagePath!.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: <Widget>[
+                          InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: _openReceiptPreview,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.file(
+                                File(_receiptImagePath!),
+                                width: 72,
+                                height: 72,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Container(
+                                  width: 72,
+                                  height: 72,
+                                  color: colors.surfaceContainerHighest,
+                                  child: Icon(
+                                    Icons.receipt_long_rounded,
+                                    color: colors.primary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                const Text(
+                                  'تم إرفاق صورة الإيصال',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                                TextButton(
+                                  onPressed: _openReceiptPreview,
+                                  style: TextButton.styleFrom(
+                                    padding: EdgeInsets.zero,
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  child: const Text('معاينة الصورة'),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            key: const Key('remove_receipt_button'),
+                            tooltip: 'إزالة الإيصال',
+                            icon: Icon(
+                              Icons.delete_outline_rounded,
+                              color: colors.error,
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                _receiptImagePath = null;
+                                _ocrCandidates = const <double>[];
+                                _ocrStatusMessage = null;
+                              });
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),

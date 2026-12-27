@@ -6,11 +6,13 @@ import 'package:masarify/data/models/expense_filter.dart';
 import 'package:masarify/data/models/expense_model.dart';
 import 'package:masarify/data/models/family_models.dart';
 import 'package:masarify/data/models/income_model.dart';
+import 'package:masarify/data/models/recurring_expense_model.dart';
 import 'package:masarify/data/repositories/balance_repository.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
 import 'package:masarify/data/repositories/family_member_repository.dart';
 import 'package:masarify/data/repositories/income_repository.dart';
+import 'package:masarify/data/repositories/recurring_expense_repository.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -519,6 +521,113 @@ void main() {
     final restoredThndr = restoredAccounts.firstWhere((a) => a.name == 'استثمار ثندر');
     expect(restoredThndr.investedCapital, 25000);
     expect(restoredThndr.targetAmount, 100000);
+  });
+
+  test('v5 persists monthly_budget, receipt_image_path, currency/gold units, and recurring CRUD with category reassignment', () async {
+    final recurringRepo = SqliteRecurringExpenseRepository(appDb);
+
+    // 1. Category monthly_budget
+    final customCat = await categoryRepo.insert(
+      const CategoryModel(
+        name: 'اشتراكات',
+        iconKey: 'services',
+        colorValue: 0xFF7C3AED,
+        monthlyBudget: 1500,
+      ),
+    );
+    final fetchedCat =
+        (await categoryRepo.getAll()).firstWhere((c) => c.id == customCat.id);
+    expect(fetchedCat.monthlyBudget, 1500);
+
+    // 2. Expense receipt_image_path
+    final now = DateTime(2026, 12, 26, 16, 0);
+    final exp = await expenseRepo.insert(
+      ExpenseModel(
+        amount: 250,
+        categoryId: customCat.id!,
+        title: 'فاتورة كهرباء',
+        date: now,
+        createdAt: now,
+        updatedAt: now,
+        receiptImagePath: '/data/user/0/com.masarify.app/files/receipts/r1.jpg',
+      ),
+    );
+    final fetchedExp =
+        (await expenseRepo.getExpenses()).firstWhere((e) => e.id == exp.id);
+    expect(
+      fetchedExp.receiptImagePath,
+      '/data/user/0/com.masarify.app/files/receipts/r1.jpg',
+    );
+
+    // 3. BalanceAccount unit_code / unit_rate & DailyBalanceEntry unit snapshot
+    final usdAcc = await balanceRepo.insertAccount(
+      const BalanceAccount(
+        name: 'دولار',
+        kind: BalanceAccountKind.asset,
+        iconKey: 'bank',
+        colorValue: 0xFF16A34A,
+        unitCode: 'USD',
+        unitRate: 51.0,
+      ),
+    );
+    final loadedUsd =
+        (await balanceRepo.getAccounts()).firstWhere((a) => a.id == usdAcc.id);
+    expect(loadedUsd.unitCode, 'USD');
+    expect(loadedUsd.unitRate, 51.0);
+
+    await balanceRepo.saveSnapshot(
+      DailyBalanceSnapshot(
+        dateKey: '2026-12-26',
+        date: DateTime(2026, 12, 26),
+        createdAt: now,
+        updatedAt: now,
+        entries: <DailyBalanceEntry>[
+          DailyBalanceEntry(
+            accountId: usdAcc.id!,
+            accountNameSnapshot: usdAcc.name,
+            kindSnapshot: usdAcc.kind,
+            amount: 10200,
+            unitCode: 'USD',
+            unitQuantity: 200,
+            unitRateSnapshot: 51.0,
+          ),
+        ],
+      ),
+    );
+    final snap = await balanceRepo.getSnapshotByDateKey('2026-12-26');
+    expect(snap!.entries.first.unitCode, 'USD');
+    expect(snap.entries.first.unitQuantity, 200);
+    expect(snap.entries.first.unitRateSnapshot, 51.0);
+
+    // 4. RecurringExpenseRepository CRUD + category delete reassignment + restoreAll
+    final rule = await recurringRepo.insert(
+      RecurringExpenseModel(
+        title: 'إنترنت منزلي',
+        amount: 350,
+        categoryId: customCat.id!,
+        frequency: RecurrenceFrequency.monthly,
+        dayOfMonth: 5,
+        autoLog: true,
+        nextDueDate: DateTime(2027, 1, 5),
+        createdAt: now,
+      ),
+    );
+    expect(rule.id, isNotNull);
+    await recurringRepo.update(rule.copyWith(amount: 400));
+    expect((await recurringRepo.getAll()).first.amount, 400);
+
+    final cats = await categoryRepo.getAll();
+    final other = cats.firstWhere((c) => c.name == 'أخرى');
+    await categoryRepo.delete(customCat.id!, reassignToCategoryId: other.id);
+
+    final reassignedRules = await recurringRepo.getAll();
+    expect(reassignedRules.length, 1);
+    expect(reassignedRules.first.categoryId, other.id);
+
+    await recurringRepo.restoreAll(reassignedRules);
+    expect((await recurringRepo.getAll()).first.amount, 400);
+    await recurringRepo.delete(reassignedRules.first.id!);
+    expect(await recurringRepo.getAll(), isEmpty);
   });
 }
 

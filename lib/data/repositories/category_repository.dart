@@ -110,6 +110,12 @@ class SqliteCategoryRepository implements CategoryRepository {
           where: 'category_id = ?',
           whereArgs: <Object>[id],
         );
+        await txn.update(
+          AppDatabase.recurringExpensesTable,
+          <String, Object?>{'category_id': reassignToCategoryId},
+          where: 'category_id = ?',
+          whereArgs: <Object>[id],
+        );
       }
       await txn.delete(
         AppDatabase.categoriesTable,

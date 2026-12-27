@@ -150,6 +150,37 @@ class ExpenseListTile extends StatelessWidget {
                                 ],
                               ),
                             ),
+                          if (expense.receiptImagePath != null &&
+                              expense.receiptImagePath!.trim().isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0284C7)
+                                    .withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  const Icon(
+                                    Icons.receipt_long_rounded,
+                                    size: 13,
+                                    color: Color(0xFF0284C7),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    'إيصال',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: const Color(0xFF0284C7),
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                         ],
                       ),
                     ],

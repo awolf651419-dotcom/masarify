@@ -7,6 +7,7 @@ import 'package:masarify/data/repositories/category_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
 import 'package:masarify/data/repositories/family_member_repository.dart';
 import 'package:masarify/data/repositories/income_repository.dart';
+import 'package:masarify/data/repositories/recurring_expense_repository.dart';
 import 'package:masarify/data/repositories/settings_repository.dart';
 import 'package:masarify/firebase_options.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,6 +30,7 @@ Future<void> main() async {
   final incomeRepository = SqliteIncomeRepository(appDatabase);
   final familyMemberRepository = SqliteFamilyMemberRepository(appDatabase);
   final balanceRepository = SqliteBalanceRepository(appDatabase);
+  final recurringRepository = SqliteRecurringExpenseRepository(appDatabase);
   final cloudService = FirebaseCloudBackendService();
 
   runApp(
@@ -39,6 +41,7 @@ Future<void> main() async {
       incomeRepository: incomeRepository,
       familyMemberRepository: familyMemberRepository,
       balanceRepository: balanceRepository,
+      recurringRepository: recurringRepository,
       cloudService: cloudService,
     ),
   );

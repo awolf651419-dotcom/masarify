@@ -15,7 +15,7 @@ class AppDatabase {
   });
 
   static const String databaseName = 'masarify.db';
-  static const int schemaVersion = 4;
+  static const int schemaVersion = 5;
 
   static const String categoriesTable = 'categories';
   static const String expensesTable = 'expenses';
@@ -24,6 +24,7 @@ class AppDatabase {
   static const String balanceAccountsTable = 'balance_accounts';
   static const String dailyBalanceSnapshotsTable = 'daily_balance_snapshots';
   static const String dailyBalanceEntriesTable = 'daily_balance_entries';
+  static const String recurringExpensesTable = 'recurring_expenses';
 
   final DatabaseFactory? _factory;
   final String? _pathOverride;
@@ -62,7 +63,8 @@ class AppDatabase {
         color_value INTEGER NOT NULL,
         is_default INTEGER NOT NULL DEFAULT 0,
         is_archived INTEGER NOT NULL DEFAULT 0,
-        sort_order INTEGER NOT NULL DEFAULT 0
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        monthly_budget REAL NOT NULL DEFAULT 0
       )
     ''');
 
@@ -81,7 +83,8 @@ class AppDatabase {
         member_name TEXT,
         member_role TEXT,
         family_id TEXT,
-        remote_id TEXT
+        remote_id TEXT,
+        receipt_image_path TEXT
       )
     ''');
 
@@ -94,6 +97,7 @@ class AppDatabase {
 
     await _createIncomesAndFamilyTables(db);
     await _createBalanceTables(db);
+    await _createRecurringTable(db);
 
     final batch = db.batch();
     for (var i = 0; i < CategoryPresets.defaultCategories.length; i++) {
@@ -105,6 +109,7 @@ class AppDatabase {
         'is_default': 1,
         'is_archived': 0,
         'sort_order': i,
+        'monthly_budget': 0.0,
       });
     }
     await batch.commit(noResult: true);
@@ -170,6 +175,51 @@ class AppDatabase {
         whereArgs: <Object>['المصروف المتبقي للزوجة والأولاد'],
       );
     }
+    if (oldVersion < 5) {
+      await _addColumnIfMissing(
+        db,
+        categoriesTable,
+        'monthly_budget',
+        'REAL NOT NULL DEFAULT 0',
+      );
+      await _addColumnIfMissing(
+        db,
+        expensesTable,
+        'receipt_image_path',
+        'TEXT',
+      );
+      await _addColumnIfMissing(
+        db,
+        balanceAccountsTable,
+        'unit_code',
+        "TEXT NOT NULL DEFAULT 'BASE'",
+      );
+      await _addColumnIfMissing(
+        db,
+        balanceAccountsTable,
+        'unit_rate',
+        'REAL NOT NULL DEFAULT 1.0',
+      );
+      await _addColumnIfMissing(
+        db,
+        dailyBalanceEntriesTable,
+        'unit_code',
+        "TEXT NOT NULL DEFAULT 'BASE'",
+      );
+      await _addColumnIfMissing(
+        db,
+        dailyBalanceEntriesTable,
+        'unit_quantity',
+        'REAL',
+      );
+      await _addColumnIfMissing(
+        db,
+        dailyBalanceEntriesTable,
+        'unit_rate_snapshot',
+        'REAL NOT NULL DEFAULT 1.0',
+      );
+      await _createRecurringTable(db);
+    }
   }
 
   Future<void> _createIncomesAndFamilyTables(Database db) async {
@@ -224,7 +274,9 @@ class AppDatabase {
         monthly_installment REAL NOT NULL DEFAULT 0,
         target_amount REAL NOT NULL DEFAULT 0,
         target_date INTEGER,
-        invested_capital REAL NOT NULL DEFAULT 0
+        invested_capital REAL NOT NULL DEFAULT 0,
+        unit_code TEXT NOT NULL DEFAULT 'BASE',
+        unit_rate REAL NOT NULL DEFAULT 1.0
       )
     ''');
 
@@ -250,11 +302,36 @@ class AppDatabase {
         account_name_snapshot TEXT NOT NULL,
         kind_snapshot TEXT NOT NULL,
         amount REAL NOT NULL,
-        credit_limit_snapshot REAL NOT NULL DEFAULT 0
+        credit_limit_snapshot REAL NOT NULL DEFAULT 0,
+        unit_code TEXT NOT NULL DEFAULT 'BASE',
+        unit_quantity REAL,
+        unit_rate_snapshot REAL NOT NULL DEFAULT 1.0
       )
     ''');
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_balance_entries_snapshot ON $dailyBalanceEntriesTable(snapshot_id)',
+    );
+  }
+
+  Future<void> _createRecurringTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $recurringExpensesTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        amount REAL NOT NULL,
+        category_id INTEGER NOT NULL REFERENCES $categoriesTable(id) ON DELETE CASCADE,
+        frequency_key TEXT NOT NULL,
+        day_of_month INTEGER NOT NULL DEFAULT 1,
+        note TEXT,
+        auto_log INTEGER NOT NULL DEFAULT 1,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        next_due_date INTEGER NOT NULL,
+        last_logged_date INTEGER,
+        created_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_recurring_next_due ON $recurringExpensesTable(next_due_date)',
     );
   }
 
@@ -284,6 +361,8 @@ class AppDatabase {
         'target_amount': 0.0,
         'target_date': null,
         'invested_capital': 0.0,
+        'unit_code': 'BASE',
+        'unit_rate': 1.0,
       });
     }
     await batch.commit(noResult: true);

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:masarify/core/constants/asset_units.dart';
 import 'package:masarify/core/constants/category_presets.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -41,6 +42,8 @@ class BalanceAccount {
     this.targetAmount = 0.0,
     this.targetDate,
     this.investedCapital = 0.0,
+    this.unitCode = AssetUnits.baseCode,
+    this.unitRate = 1.0,
   });
 
   final int? id;
@@ -74,10 +77,17 @@ class BalanceAccount {
   /// Suggestion 4: invested capital/principal for ROI tracking (e.g. Thndr).
   final double investedCapital;
 
+  /// SQLite v5: asset currency/gold unit (`BASE`, `USD`, `EUR`, `SAR`, `AED`, `GOLD_21`, `GOLD_24`, `GOLD_18`).
+  final String unitCode;
+
+  /// SQLite v5: optional account-level fallback unit-to-base conversion rate.
+  final double unitRate;
+
   IconData get icon => CategoryPresets.iconForKey(iconKey);
   Color get color => Color(colorValue);
   bool get isCreditCard => kind == BalanceAccountKind.creditCard;
   bool get allowsNegative => kind == BalanceAccountKind.signedAsset;
+  bool get isForeignOrGold => !isCreditCard && AssetUnits.isForeignOrGold(unitCode);
 
   BalanceAccount copyWith({
     int? id,
@@ -99,6 +109,8 @@ class BalanceAccount {
     DateTime? targetDate,
     bool clearTargetDate = false,
     double? investedCapital,
+    String? unitCode,
+    double? unitRate,
   }) {
     return BalanceAccount(
       id: id ?? this.id,
@@ -119,6 +131,8 @@ class BalanceAccount {
       targetAmount: targetAmount ?? this.targetAmount,
       targetDate: clearTargetDate ? null : (targetDate ?? this.targetDate),
       investedCapital: investedCapital ?? this.investedCapital,
+      unitCode: unitCode ?? this.unitCode,
+      unitRate: unitRate ?? this.unitRate,
     );
   }
 
@@ -139,6 +153,8 @@ class BalanceAccount {
         'target_amount': targetAmount,
         'target_date': targetDate?.millisecondsSinceEpoch,
         'invested_capital': investedCapital,
+        'unit_code': unitCode,
+        'unit_rate': unitRate,
       };
 
   factory BalanceAccount.fromMap(Map<String, Object?> map) {
@@ -147,6 +163,7 @@ class BalanceAccount {
     final targetRaw = map['target_amount'];
     final capitalRaw = map['invested_capital'];
     final targetDateRaw = map['target_date'];
+    final rateRaw = map['unit_rate'];
     return BalanceAccount(
       id: map['id'] as int?,
       name: (map['name'] as String?) ?? '',
@@ -166,6 +183,8 @@ class BalanceAccount {
           ? DateTime.fromMillisecondsSinceEpoch(targetDateRaw)
           : null,
       investedCapital: capitalRaw is num ? capitalRaw.toDouble() : 0.0,
+      unitCode: (map['unit_code'] as String?) ?? AssetUnits.baseCode,
+      unitRate: rateRaw is num && rateRaw > 0 ? rateRaw.toDouble() : 1.0,
     );
   }
 
@@ -186,6 +205,8 @@ class BalanceAccount {
         'targetAmount': targetAmount,
         'targetDate': targetDate?.toIso8601String(),
         'investedCapital': investedCapital,
+        'unitCode': unitCode,
+        'unitRate': unitRate,
       };
 
   factory BalanceAccount.fromJson(Map<String, dynamic> json) {
@@ -194,6 +215,7 @@ class BalanceAccount {
     final targetRaw = json['targetAmount'];
     final capitalRaw = json['investedCapital'];
     final targetDateStr = json['targetDate'] as String?;
+    final rateRaw = json['unitRate'];
     return BalanceAccount(
       id: json['id'] as int?,
       name: (json['name'] as String?) ?? '',
@@ -211,14 +233,16 @@ class BalanceAccount {
       targetAmount: targetRaw is num ? targetRaw.toDouble() : 0.0,
       targetDate: targetDateStr != null ? DateTime.tryParse(targetDateStr) : null,
       investedCapital: capitalRaw is num ? capitalRaw.toDouble() : 0.0,
+      unitCode: (json['unitCode'] as String?) ?? AssetUnits.baseCode,
+      unitRate: rateRaw is num && rateRaw > 0 ? rateRaw.toDouble() : 1.0,
     );
   }
 }
 
 /// One account's recorded value inside a [DailyBalanceSnapshot].
 ///
-/// Snapshot fields preserve historical name, kind, and credit limit even if
-/// an account is later renamed, modified, archived, or deleted.
+/// Snapshot fields preserve historical name, kind, credit limit, and conversion
+/// unit/quantity even if an account is later renamed, modified, archived, or deleted.
 class DailyBalanceEntry {
   const DailyBalanceEntry({
     this.id,
@@ -228,6 +252,9 @@ class DailyBalanceEntry {
     required this.kindSnapshot,
     required this.amount,
     this.creditLimitSnapshot = 0.0,
+    this.unitCode = AssetUnits.baseCode,
+    this.unitQuantity,
+    this.unitRateSnapshot = 1.0,
   });
 
   final int? id;
@@ -237,6 +264,9 @@ class DailyBalanceEntry {
   final BalanceAccountKind kindSnapshot;
   final double amount;
   final double creditLimitSnapshot;
+  final String unitCode;
+  final double? unitQuantity;
+  final double unitRateSnapshot;
 
   /// Computed debt for a credit card: `max(0, limit - available)`.
   double get creditCardDebt =>
@@ -258,6 +288,10 @@ class DailyBalanceEntry {
     BalanceAccountKind? kindSnapshot,
     double? amount,
     double? creditLimitSnapshot,
+    String? unitCode,
+    double? unitQuantity,
+    bool clearUnitQuantity = false,
+    double? unitRateSnapshot,
   }) {
     return DailyBalanceEntry(
       id: id ?? this.id,
@@ -267,6 +301,10 @@ class DailyBalanceEntry {
       kindSnapshot: kindSnapshot ?? this.kindSnapshot,
       amount: amount ?? this.amount,
       creditLimitSnapshot: creditLimitSnapshot ?? this.creditLimitSnapshot,
+      unitCode: unitCode ?? this.unitCode,
+      unitQuantity:
+          clearUnitQuantity ? null : (unitQuantity ?? this.unitQuantity),
+      unitRateSnapshot: unitRateSnapshot ?? this.unitRateSnapshot,
     );
   }
 
@@ -282,11 +320,16 @@ class DailyBalanceEntry {
         'kind_snapshot': kindSnapshot.key,
         'amount': amount,
         'credit_limit_snapshot': creditLimitSnapshot,
+        'unit_code': unitCode,
+        'unit_quantity': unitQuantity,
+        'unit_rate_snapshot': unitRateSnapshot,
       };
 
   factory DailyBalanceEntry.fromMap(Map<String, Object?> map) {
     final amountRaw = map['amount'];
     final limitRaw = map['credit_limit_snapshot'];
+    final qtyRaw = map['unit_quantity'];
+    final rateRaw = map['unit_rate_snapshot'];
     return DailyBalanceEntry(
       id: map['id'] as int?,
       snapshotId: map['snapshot_id'] as int?,
@@ -295,6 +338,9 @@ class DailyBalanceEntry {
       kindSnapshot: BalanceAccountKind.fromKey(map['kind_snapshot'] as String?),
       amount: amountRaw is num ? amountRaw.toDouble() : 0.0,
       creditLimitSnapshot: limitRaw is num ? limitRaw.toDouble() : 0.0,
+      unitCode: (map['unit_code'] as String?) ?? AssetUnits.baseCode,
+      unitQuantity: qtyRaw is num ? qtyRaw.toDouble() : null,
+      unitRateSnapshot: rateRaw is num && rateRaw > 0 ? rateRaw.toDouble() : 1.0,
     );
   }
 
@@ -306,11 +352,16 @@ class DailyBalanceEntry {
         'kindSnapshot': kindSnapshot.key,
         'amount': amount,
         'creditLimitSnapshot': creditLimitSnapshot,
+        'unitCode': unitCode,
+        'unitQuantity': unitQuantity,
+        'unitRateSnapshot': unitRateSnapshot,
       };
 
   factory DailyBalanceEntry.fromJson(Map<String, dynamic> json) {
     final amountRaw = json['amount'];
     final limitRaw = json['creditLimitSnapshot'];
+    final qtyRaw = json['unitQuantity'];
+    final rateRaw = json['unitRateSnapshot'];
     return DailyBalanceEntry(
       id: json['id'] as int?,
       snapshotId: json['snapshotId'] as int?,
@@ -319,6 +370,9 @@ class DailyBalanceEntry {
       kindSnapshot: BalanceAccountKind.fromKey(json['kindSnapshot'] as String?),
       amount: amountRaw is num ? amountRaw.toDouble() : 0.0,
       creditLimitSnapshot: limitRaw is num ? limitRaw.toDouble() : 0.0,
+      unitCode: (json['unitCode'] as String?) ?? AssetUnits.baseCode,
+      unitQuantity: qtyRaw is num ? qtyRaw.toDouble() : null,
+      unitRateSnapshot: rateRaw is num && rateRaw > 0 ? rateRaw.toDouble() : 1.0,
     );
   }
 }

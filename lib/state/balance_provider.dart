@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:masarify/core/constants/asset_units.dart';
 import 'package:masarify/core/utils/balance_analytics.dart';
 import 'package:masarify/data/models/balance_models.dart';
 import 'package:masarify/data/repositories/balance_repository.dart';
@@ -242,6 +243,8 @@ class BalanceProvider extends ChangeNotifier {
     required DateTime date,
     required Map<int, double> amountsByAccountId,
     required Map<int, double> creditLimitsByAccountId,
+    Map<int, double>? unitQuantitiesByAccountId,
+    Map<int, double>? unitRatesByAccountId,
     String? note,
   }) async {
     final cleanDate = DateTime(date.year, date.month, date.day);
@@ -269,6 +272,17 @@ class BalanceProvider extends ChangeNotifier {
           kindSnapshot: acc.kind,
           amount: amount,
           creditLimitSnapshot: limit,
+          unitCode: acc.isForeignOrGold ? acc.unitCode : AssetUnits.baseCode,
+          unitQuantity:
+              (acc.isForeignOrGold && unitQuantitiesByAccountId != null)
+                  ? unitQuantitiesByAccountId[id]
+                  : null,
+          unitRateSnapshot: acc.isForeignOrGold
+              ? ((unitRatesByAccountId != null
+                      ? unitRatesByAccountId[id]
+                      : null) ??
+                  acc.unitRate)
+              : 1.0,
         ),
       );
     }
@@ -308,28 +322,31 @@ class BalanceProvider extends ChangeNotifier {
     double targetAmount = 0.0,
     DateTime? targetDate,
     double investedCapital = 0.0,
+    String unitCode = AssetUnits.baseCode,
+    double unitRate = 1.0,
   }) async {
+    final isCard = kind == BalanceAccountKind.creditCard;
     final created = await _repository.insertAccount(
       BalanceAccount(
         name: name.trim(),
         kind: kind,
         iconKey: iconKey,
         colorValue: colorValue,
-        creditLimit: kind == BalanceAccountKind.creditCard
-            ? creditLimit.clamp(0.0, 1e9)
-            : 0.0,
+        creditLimit: isCard ? creditLimit.clamp(0.0, 1e9) : 0.0,
         isDefault: false,
         isArchived: false,
-        autoSyncFamilyAllowance:
-            kind == BalanceAccountKind.creditCard ? false : autoSyncFamilyAllowance,
-        statementDay: kind == BalanceAccountKind.creditCard ? statementDay : null,
+        autoSyncFamilyAllowance: isCard ? false : autoSyncFamilyAllowance,
+        statementDay: isCard ? statementDay : null,
         dueDay: dueDay,
-        monthlyInstallment: kind == BalanceAccountKind.creditCard
-            ? 0.0
-            : (monthlyInstallment < 0 ? 0.0 : monthlyInstallment),
+        monthlyInstallment:
+            isCard ? 0.0 : (monthlyInstallment < 0 ? 0.0 : monthlyInstallment),
         targetAmount: targetAmount < 0 ? 0.0 : targetAmount,
         targetDate: targetDate,
         investedCapital: investedCapital < 0 ? 0.0 : investedCapital,
+        unitCode: isCard ? AssetUnits.baseCode : unitCode,
+        unitRate: isCard || !AssetUnits.isForeignOrGold(unitCode)
+            ? 1.0
+            : (unitRate > 0 ? unitRate : 1.0),
       ),
     );
     await _reloadInternal();

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:masarify/core/update/update_models.dart';
 import 'package:masarify/data/models/app_settings.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,6 +31,8 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
   static const String _balanceReminderEnabledKey = 'masarify_bal_reminder_enabled';
   static const String _balanceReminderHourKey = 'masarify_bal_reminder_hour';
   static const String _balanceReminderMinuteKey = 'masarify_bal_reminder_minute';
+  static const String _privacyModeKey = 'masarify_privacy_mode';
+  static const String _assetRatesKey = 'masarify_asset_rates';
 
   @override
   Future<AppSettings> load() async {
@@ -57,6 +61,23 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     final reminderHour = (prefs.getInt(_balanceReminderHourKey) ?? 21).clamp(0, 23);
     final reminderMinute =
         (prefs.getInt(_balanceReminderMinuteKey) ?? 0).clamp(0, 59);
+    final privacyMode = prefs.getBool(_privacyModeKey) ?? false;
+    final rawRates = prefs.getString(_assetRatesKey);
+    final assetRates = <String, double>{};
+    if (rawRates != null && rawRates.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawRates);
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            if (k is String && v is num && v > 0) {
+              assetRates[k] = v.toDouble();
+            }
+          });
+        }
+      } catch (_) {
+        // Ignore corrupted preference payload and fall back to defaults.
+      }
+    }
 
     return AppSettings(
       themeMode: themeMode,
@@ -77,6 +98,8 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
       dailyBalanceReminderEnabled: reminderEnabled,
       dailyBalanceReminderHour: reminderHour,
       dailyBalanceReminderMinute: reminderMinute,
+      privacyModeEnabled: privacyMode,
+      assetRates: assetRates,
     );
   }
 
@@ -113,6 +136,8 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
       _balanceReminderMinuteKey,
       settings.dailyBalanceReminderMinute.clamp(0, 59),
     );
+    await prefs.setBool(_privacyModeKey, settings.privacyModeEnabled);
+    await prefs.setString(_assetRatesKey, jsonEncode(settings.assetRates));
   }
 }
 

@@ -44,7 +44,7 @@ bool matchesExpenseSearch(
     expense.note ?? '',
     expense.calculationExpression ?? '',
     categoryName,
-    CurrencyFormatter.formatNumber(expense.amount),
+    CurrencyFormatter.formatNumber(expense.amount, respectPrivacy: false),
     expense.amount.toString(),
   ];
 

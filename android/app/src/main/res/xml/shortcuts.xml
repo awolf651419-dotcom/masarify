@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="add_expense"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_add_expense"
+        android:shortcutLongLabel="@string/shortcut_add_expense_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.masarify.app"
+            android:targetClass="com.masarify.app.MainActivity">
+            <extra android:name="masarify_quick_action" android:value="add_expense" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="add_expense_calc"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_calc_expense"
+        android:shortcutLongLabel="@string/shortcut_calc_expense_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.masarify.app"
+            android:targetClass="com.masarify.app.MainActivity">
+            <extra android:name="masarify_quick_action" android:value="add_expense_calc" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="daily_balance"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_daily_balance"
+        android:shortcutLongLabel="@string/shortcut_daily_balance_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.masarify.app"
+            android:targetClass="com.masarify.app.MainActivity">
+            <extra android:name="masarify_quick_action" android:value="daily_balance" />
+        </intent>
+    </shortcut>
+</shortcuts>

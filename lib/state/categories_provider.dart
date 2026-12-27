@@ -80,6 +80,7 @@ class CategoriesProvider extends ChangeNotifier {
     required String name,
     required String iconKey,
     required int colorValue,
+    double monthlyBudget = 0.0,
   }) async {
     final created = await _repository.insert(
       CategoryModel(
@@ -88,6 +89,7 @@ class CategoriesProvider extends ChangeNotifier {
         colorValue: colorValue,
         isDefault: false,
         isArchived: false,
+        monthlyBudget: monthlyBudget < 0 ? 0.0 : monthlyBudget,
       ),
     );
     await _reloadInternal();

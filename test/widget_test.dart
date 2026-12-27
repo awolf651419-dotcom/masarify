@@ -2,25 +2,31 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:masarify/app.dart';
 import 'package:masarify/core/export/export_platform_bridge.dart';
+import 'package:masarify/core/receipts/receipt_platform_bridge.dart';
 import 'package:masarify/core/reminders/reminder_platform_bridge.dart';
 import 'package:masarify/core/security/app_lock_service.dart';
 import 'package:masarify/core/update/app_update_service.dart';
 import 'package:masarify/core/update/update_models.dart';
 import 'package:masarify/core/update/update_platform_bridge.dart';
+import 'package:masarify/core/utils/currency_formatter.dart';
+import 'package:masarify/core/widget/home_widget_bridge.dart';
 import 'package:masarify/data/cloud/cloud_backend_service.dart';
 import 'package:masarify/data/models/app_settings.dart';
 import 'package:masarify/data/models/balance_models.dart';
 import 'package:masarify/data/models/expense_model.dart';
 import 'package:masarify/data/models/family_models.dart';
+import 'package:masarify/data/models/recurring_expense_model.dart';
 import 'package:masarify/data/repositories/balance_repository.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
 import 'package:masarify/data/repositories/family_member_repository.dart';
 import 'package:masarify/data/repositories/income_repository.dart';
+import 'package:masarify/data/repositories/recurring_expense_repository.dart';
 import 'package:masarify/data/repositories/settings_repository.dart';
 import 'package:masarify/presentation/screens/add_edit_expense_screen.dart';
 import 'package:masarify/presentation/screens/daily_balance_screen.dart';
 import 'package:masarify/presentation/screens/member_detail_screen.dart';
+import 'package:masarify/presentation/screens/recurring_expenses_screen.dart';
 import 'package:masarify/presentation/screens/settings_screen.dart';
 
 Widget _buildTestApp({
@@ -33,12 +39,16 @@ Widget _buildTestApp({
   InMemoryIncomeRepository? incomeRepoOverride,
   InMemoryFamilyMemberRepository? familyMemberRepoOverride,
   InMemoryBalanceRepository? balanceRepoOverride,
+  InMemoryRecurringExpenseRepository? recurringRepoOverride,
   InMemoryCloudBackendService? cloudServiceOverride,
   AppLockService? securityServiceOverride,
   ExportPlatformBridge? exportBridgeOverride,
   ReminderPlatformBridge? reminderBridgeOverride,
+  ReceiptPlatformBridge? receiptBridgeOverride,
+  HomeWidgetBridge? homeWidgetBridgeOverride,
   AppUpdateService? updateService,
 }) {
+  CurrencyFormatter.privacyMode = false;
   final settingsRepo = settingsRepoOverride ??
       InMemorySettingsRepository(
         initial: initialSettings ??
@@ -65,11 +75,15 @@ Widget _buildTestApp({
     familyMemberRepository:
         familyMemberRepoOverride ?? InMemoryFamilyMemberRepository(),
     balanceRepository: balanceRepoOverride ?? InMemoryBalanceRepository(),
+    recurringRepository:
+        recurringRepoOverride ?? InMemoryRecurringExpenseRepository(),
     cloudService: cloudServiceOverride ?? InMemoryCloudBackendService(),
     securityService:
         securityServiceOverride ?? AppLockService(bridge: FakeSecurityBridge()),
     exportBridge: exportBridgeOverride ?? FakeExportPlatformBridge(),
     reminderBridge: reminderBridgeOverride ?? FakeReminderPlatformBridge(),
+    receiptBridge: receiptBridgeOverride ?? FakeReceiptPlatformBridge(),
+    homeWidgetBridge: homeWidgetBridgeOverride ?? FakeHomeWidgetBridge(),
     updateService: updateService,
     clock: () => fixedNow ?? DateTime.now(),
   );
@@ -211,7 +225,7 @@ void main() {
   );
 
   testWidgets(
-    'settings OTA updater flow saves URL, checks update, and displays UpdateDialog',
+    'settings OTA updater hides GitHub URL from UI while checking updates and displaying UpdateDialog',
     (WidgetTester tester) async {
       await tester.binding.setSurfaceSize(const Size(412, 915));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -242,27 +256,26 @@ void main() {
         matching: find.byType(Scrollable),
       );
       await tester.scrollUntilVisible(
-        find.byKey(const Key('setting_update_url_tile')),
+        find.byKey(const Key('setting_check_updates_tile')),
         250,
         scrollable: settingsScrollable.first,
       );
       await tester.ensureVisible(
-        find.byKey(const Key('setting_update_url_tile')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('setting_update_url_tile')));
-      await tester.pumpAndSettle();
-
-      await tester.enterText(
-        find.byKey(const Key('update_url_field')),
-        'https://example.com/version.json',
-      );
-      await tester.tap(find.byKey(const Key('save_update_url_button')));
-      await tester.pumpAndSettle();
-
-      await tester.ensureVisible(
         find.byKey(const Key('setting_check_updates_tile')),
       );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('setting_update_url_tile')), findsNothing);
+      final visibleTexts = tester
+          .widgetList<Text>(
+            find.descendant(
+              of: find.byType(SettingsScreen),
+              matching: find.byType(Text),
+            ),
+          )
+          .map((t) => (t.data ?? '').toLowerCase());
+      expect(visibleTexts.any((s) => s.contains('github')), isFalse);
+
       await tester.tap(find.byKey(const Key('setting_check_updates_tile')));
       await tester.pumpAndSettle();
 
@@ -1163,6 +1176,357 @@ void main() {
       await tester.tap(find.byKey(const Key('setting_daily_reminder_switch')));
       await tester.pumpAndSettle();
       expect(fakeReminder.cancelCalls, 1);
+    },
+  );
+
+  testWidgets(
+    'privacy mode masks displayed totals while keeping search active',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final expenseRepo = InMemoryExpenseRepository();
+      final categoryRepo = InMemoryCategoryRepository(
+        expenseCounter: expenseRepo.countForCategory,
+        onReassignExpenses: expenseRepo.reassignCategory,
+      );
+      expenseRepo.categoriesProvider = () => categoryRepo.currentItems;
+      final now = DateTime(2026, 12, 26, 12, 0);
+      await expenseRepo.insert(
+        ExpenseModel(
+          amount: 250,
+          categoryId: 2, // أكل
+          title: 'عشاء عائلي',
+          date: now,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          fixedNow: now,
+          expenseRepoOverride: expenseRepo,
+          categoryRepoOverride: categoryRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('250 ج.م'), findsWidgets);
+      await tester.tap(find.byKey(const Key('appbar_privacy_toggle')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('•••• ج.م'), findsWidgets);
+      expect(find.text('250 ج.م'), findsNothing);
+
+      // Search still matches real text/numbers under privacy mode.
+      await tester.enterText(
+        find.byKey(const Key('search_expenses_field')),
+        'عشاء',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('عشاء عائلي'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('appbar_privacy_toggle')));
+      await tester.pumpAndSettle();
+      expect(find.text('250 ج.م'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'category monthly budget shows 80%/100% alert card on Home and progress in Reports',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final now = DateTime(2026, 12, 26, 12, 0);
+      await tester.pumpWidget(_buildTestApp(fixedNow: now));
+      await tester.pumpAndSettle();
+
+      // Edit "أكل" category to set monthly budget = 100
+      await tester.tap(find.byKey(const Key('appbar_categories_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('أكل'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('category_budget_field')),
+        '100',
+      );
+      await tester.tap(find.byKey(const Key('save_category_button')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('سقف: 100 ج.م'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      // Add an expense of 90 in "أكل" (90% -> warning80)
+      await tester.tap(find.byKey(const Key('fab_add_expense')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('expense_amount_field')), '90');
+      await tester.ensureVisible(find.byKey(const Key('cat_chip_أكل')));
+      await tester.tap(find.byKey(const Key('cat_chip_أكل')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('save_expense_button')));
+      await tester.tap(find.byKey(const Key('save_expense_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('category_budget_alerts_card')), findsOneWidget);
+      expect(find.textContaining('أكل (اقتربت من السقف)'), findsOneWidget);
+
+      await tester.tap(find.text('التقارير'));
+      await tester.pumpAndSettle();
+      final reportsScroll = find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.textContaining('الميزانية: 90 ج.م / 100 ج.م'),
+        250,
+        scrollable: reportsScroll.first,
+      );
+      expect(find.textContaining('الميزانية: 90 ج.م / 100 ج.م'), findsOneWidget);
+      expect(find.textContaining('تحذير (90%)'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'recurring expenses auto-log overdue rule, confirm manual due item, and add new rule',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final now = DateTime(2026, 12, 26, 12, 0);
+      final recurringRepo = InMemoryRecurringExpenseRepository(
+        initialItems: <RecurringExpenseModel>[
+          RecurringExpenseModel(
+            id: 1,
+            title: 'باقة نت تلقائي',
+            amount: 200,
+            categoryId: 3, // باقة
+            frequency: RecurrenceFrequency.monthly,
+            dayOfMonth: 25,
+            autoLog: true,
+            nextDueDate: DateTime(2026, 12, 25),
+            createdAt: DateTime(2026, 11, 25),
+          ),
+          RecurringExpenseModel(
+            id: 2,
+            title: 'إيجار يدوي',
+            amount: 3000,
+            categoryId: 4, // خدمات
+            frequency: RecurrenceFrequency.monthly,
+            dayOfMonth: 26,
+            autoLog: false,
+            nextDueDate: DateTime(2026, 12, 26),
+            createdAt: DateTime(2026, 11, 26),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          fixedNow: now,
+          recurringRepoOverride: recurringRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Auto-log item was recorded automatically.
+      expect(find.text('باقة نت تلقائي'), findsOneWidget);
+      // Manual due card appears and confirms one-tap logging.
+      expect(find.byKey(const Key('due_recurring_card')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('confirm_due_recurring_2')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('due_recurring_card')), findsNothing);
+      expect(find.text('إيجار يدوي'), findsOneWidget);
+
+      // Open RecurringExpensesScreen and add a new rule.
+      await tester.tap(find.byKey(const Key('open_recurring_from_home_button')));
+      await tester.pumpAndSettle();
+      expect(find.byType(RecurringExpensesScreen), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('add_recurring_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('recurring_title_field')),
+        'اشتراك جيم',
+      );
+      await tester.enterText(
+        find.byKey(const Key('recurring_amount_field')),
+        '500',
+      );
+      await tester.ensureVisible(find.byKey(const Key('save_recurring_button')));
+      await tester.tap(find.byKey(const Key('save_recurring_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('اشتراك جيم'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'multi-currency and gold valuation converts USD using saved global rates',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final balanceRepo = InMemoryBalanceRepository();
+      final usd = await balanceRepo.insertAccount(
+        const BalanceAccount(
+          name: 'حساب دولار',
+          kind: BalanceAccountKind.asset,
+          iconKey: 'bank',
+          colorValue: 0xFF16A34A,
+          unitCode: 'USD',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          fixedNow: DateTime(2026, 12, 26, 12, 0),
+          balanceRepoOverride: balanceRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('الرصيد'));
+      await tester.pumpAndSettle();
+
+      // Update global USD rate to 52.
+      await tester.tap(find.byKey(const Key('open_asset_rates_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('asset_rate_field_USD')), '52');
+      await tester.ensureVisible(find.byKey(const Key('save_asset_rates_button')));
+      await tester.tap(find.byKey(const Key('save_asset_rates_button')));
+      await tester.pumpAndSettle();
+
+      final recordScroll = find.descendant(
+        of: find.byKey(const ValueKey<String>('balance_record_view')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(Key('balance_amount_field_${usd.id}')),
+        250,
+        scrollable: recordScroll.first,
+      );
+      await tester.ensureVisible(find.byKey(Key('balance_amount_field_${usd.id}')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(Key('balance_amount_field_${usd.id}')),
+        '100',
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(Key('converted_value_${usd.id}')), findsOneWidget);
+      expect(find.textContaining('5,200 ج.م'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'receipt scan OCR auto-fills expense and shows receipt badge in list',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final fakeReceipt = FakeReceiptPlatformBridge(
+        nextImagePath: '/tmp/non_existent_receipt_preview.jpg',
+        nextOcrText: '''
+Carrefour
+Date: 2026-12-26
+Subtotal 150.00
+Total 175.50
+''',
+      );
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          fixedNow: DateTime(2026, 12, 26, 12, 0),
+          receiptBridgeOverride: fakeReceipt,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('fab_add_expense')));
+      await tester.pumpAndSettle();
+
+      final formScroll = find.descendant(
+        of: find.byType(AddEditExpenseScreen),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('scan_receipt_camera_button')),
+        250,
+        scrollable: formScroll.first,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('scan_receipt_camera_button')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('scan_receipt_camera_button')));
+      await tester.pumpAndSettle();
+
+      expect(fakeReceipt.captureCalls, 1);
+      expect(fakeReceipt.recognizeCalls, 1);
+      expect(find.byKey(const Key('ocr_amount_chip_0')), findsOneWidget);
+      expect(find.text('175.5'), findsOneWidget);
+      expect(find.text('Carrefour'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('save_expense_button')),
+        250,
+        scrollable: formScroll.first,
+      );
+      await tester.ensureVisible(find.byKey(const Key('save_expense_button')));
+      await tester.tap(find.byKey(const Key('save_expense_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Carrefour'), findsOneWidget);
+      expect(find.text('إيصال'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'home widget quick action launches calculator expense and settings pins widget',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final fakeWidget = FakeHomeWidgetBridge(
+        pendingAction: 'add_expense_calc',
+      );
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          fixedNow: DateTime(2026, 12, 26, 12, 0),
+          homeWidgetBridgeOverride: fakeWidget,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Pending quick action opened AddEditExpenseScreen with calculator visible.
+      expect(find.byType(AddEditExpenseScreen), findsOneWidget);
+      expect(find.byKey(const Key('calc_key_apply')), findsOneWidget);
+      expect(fakeWidget.updateCalls, greaterThan(0));
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('الإعدادات'));
+      await tester.pumpAndSettle();
+      final settingsScroll = find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('setting_pin_widget_tile')),
+        250,
+        scrollable: settingsScroll.first,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('setting_pin_widget_tile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('setting_pin_widget_tile')));
+      await tester.pumpAndSettle();
+
+      expect(fakeWidget.pinWidgetCalls, 1);
     },
   );
 }

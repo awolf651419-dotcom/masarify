@@ -5,22 +5,29 @@ import 'package:masarify/core/security/app_lock_service.dart';
 import 'package:masarify/core/update/update_models.dart';
 import 'package:masarify/core/utils/arabic_normalizer.dart';
 import 'package:masarify/core/utils/date_period_calculator.dart';
+import 'package:masarify/core/widget/home_widget_bridge.dart';
 import 'package:masarify/data/models/period_range.dart';
 import 'package:masarify/presentation/widgets/update_dialog.dart';
 import 'package:masarify/state/balance_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
 import 'package:masarify/state/family_provider.dart';
 import 'package:masarify/state/incomes_provider.dart';
+import 'package:masarify/state/recurring_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:masarify/state/update_provider.dart';
 import 'package:provider/provider.dart';
 
 /// Settings screen for month start day, week start day, dark mode theme,
-/// currency symbol, JSON backup/restore, and app info.
+/// currency symbol, recurring expenses, home widget, backup/restore, and app info.
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key, required this.onOpenCategories});
+  const SettingsScreen({
+    super.key,
+    required this.onOpenCategories,
+    this.onOpenRecurring,
+  });
 
   final VoidCallback onOpenCategories;
+  final VoidCallback? onOpenRecurring;
 
   static const List<String> _presetCurrencies = <String>[
     'ج.م',
@@ -187,15 +194,18 @@ class SettingsScreen extends StatelessWidget {
     final expenses = context.read<ExpensesProvider>();
     final incomesProvider = context.read<IncomesProvider>();
     final balanceProvider = context.read<BalanceProvider>();
+    final recurringProvider = context.read<RecurringProvider>();
     final settings = context.read<SettingsProvider>().settings;
     final incomes = await incomesProvider.getAllForBackup();
     final balanceData = await balanceProvider.getAllForBackup();
+    final recurring = await recurringProvider.getAllForBackup();
     if (!context.mounted) return;
     final json = await expenses.exportBackupJson(
       incomes: incomes,
       settingsJson: settings.toBackupJson(),
       balanceAccounts: balanceData.accounts,
       balanceSnapshots: balanceData.snapshots,
+      recurringExpenses: recurring,
     );
     await Clipboard.setData(ClipboardData(text: json));
     if (!context.mounted) return;
@@ -211,6 +221,7 @@ class SettingsScreen extends StatelessWidget {
     final expensesProvider = context.read<ExpensesProvider>();
     final incomesProvider = context.read<IncomesProvider>();
     final balanceProvider = context.read<BalanceProvider>();
+    final recurringProvider = context.read<RecurringProvider>();
     final settingsProvider = context.read<SettingsProvider>();
 
     if (!familyProvider.isSignedIn) {
@@ -220,11 +231,13 @@ class SettingsScreen extends StatelessWidget {
 
     final incomes = await incomesProvider.getAllForBackup();
     final balanceData = await balanceProvider.getAllForBackup();
+    final recurring = await recurringProvider.getAllForBackup();
     final bundle = await expensesProvider.exportBackupBundle(
       incomes: incomes,
       settingsJson: settingsProvider.settings.toBackupJson(),
       balanceAccounts: balanceData.accounts,
       balanceSnapshots: balanceData.snapshots,
+      recurringExpenses: recurring,
     );
     final label =
         'نسخة ${DatePeriodCalculator.formatShortDate(DateTime.now())}';
@@ -278,12 +291,14 @@ class SettingsScreen extends StatelessWidget {
     try {
       final incomesProvider = context.read<IncomesProvider>();
       final balanceProvider = context.read<BalanceProvider>();
+      final recurringProvider = context.read<RecurringProvider>();
       final settingsProvider = context.read<SettingsProvider>();
       final result = await context.read<ExpensesProvider>().importBackupJson(
             rawJson,
             onRestoreIncomes: incomesProvider.restoreAll,
             onRestoreSettings: settingsProvider.applyBackupSettings,
             onRestoreBalance: balanceProvider.restoreAll,
+            onRestoreRecurring: recurringProvider.restoreAll,
           );
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -303,42 +318,15 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
-  Future<void> _editUpdateUrl(BuildContext context) async {
-    final settings = context.read<SettingsProvider>();
-    final saved = await showDialog<String>(
-      context: context,
-      builder: (_) => _UpdateUrlDialog(initialUrl: settings.updateManifestUrl),
-    );
-    if (saved == null || !context.mounted) return;
-    await settings.setUpdateManifestUrl(saved);
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          saved.isEmpty
-              ? 'تم مسح رابط مصدر التحديثات'
-              : 'تم حفظ رابط مصدر التحديثات بنجاح',
-        ),
-      ),
-    );
-  }
-
   Future<void> _checkForUpdatesNow(BuildContext context) async {
     final settings = context.read<SettingsProvider>();
     final updateProvider = context.read<UpdateProvider>();
-
-    if (settings.updateManifestUrl.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('أضف رابط ملف التحديث (version.json أو GitHub) أولاً'),
-        ),
-      );
-      await _editUpdateUrl(context);
-      return;
-    }
+    final effectiveUrl = settings.updateManifestUrl.trim().isEmpty
+        ? kDefaultUpdateManifestUrl
+        : settings.updateManifestUrl.trim();
 
     final result = await updateProvider.checkForUpdates(
-      settings.updateManifestUrl,
+      effectiveUrl,
       silent: false,
     );
     if (!context.mounted) return;
@@ -359,7 +347,7 @@ class SettingsScreen extends StatelessWidget {
       case UpdateCheckStatus.notConfigured:
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('أضف رابط مصدر التحديثات أولاً'),
+            content: Text('تعذر الوصول إلى خدمة التحديثات حالياً'),
           ),
         );
         break;
@@ -1001,6 +989,40 @@ class SettingsScreen extends StatelessWidget {
                 trailing: const Icon(Icons.chevron_left_rounded),
                 onTap: () => _pickDailyReminderTime(context),
               ),
+              const Divider(indent: 68),
+              ListTile(
+                key: const Key('setting_pin_widget_tile'),
+                shape: const RoundedRectangleBorder(
+                  borderRadius:
+                      BorderRadius.vertical(bottom: Radius.circular(16)),
+                ),
+                leading: _SettingIcon(
+                  icon: Icons.widgets_rounded,
+                  color: const Color(0xFF0D9488),
+                ),
+                title: const Text(
+                  'إضافة ويدجت للشاشة الرئيسية',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'عرض ملخص اليوم والشهر والصافي مع أزرار إضافة سريعة',
+                ),
+                trailing: const Icon(Icons.chevron_left_rounded),
+                onTap: () async {
+                  final ok =
+                      await context.read<HomeWidgetBridge>().requestPinWidget();
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        ok
+                            ? 'تم إرسال طلب إضافة الويدجت إلى الشاشة الرئيسية'
+                            : 'يمكنك إضافة الويدجت بالضغط مطولاً على الشاشة الرئيسية واختيار مصاريفي',
+                      ),
+                    ),
+                  );
+                },
+              ),
             ],
           ),
         ),
@@ -1112,6 +1134,21 @@ class SettingsScreen extends StatelessWidget {
               ),
               const Divider(indent: 68),
               ListTile(
+                key: const Key('setting_recurring_expenses_tile'),
+                leading: _SettingIcon(
+                  icon: Icons.repeat_rounded,
+                  color: const Color(0xFF7C3AED),
+                ),
+                title: const Text(
+                  'المصاريف المتكررة والاشتراكات',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text('إيجار، باقات، واشتراكات تُسجل تلقائياً'),
+                trailing: const Icon(Icons.chevron_left_rounded),
+                onTap: onOpenRecurring,
+              ),
+              const Divider(indent: 68),
+              ListTile(
                 leading: _SettingIcon(
                   icon: Icons.copy_all_rounded,
                   color: const Color(0xFF0891B2),
@@ -1180,6 +1217,10 @@ class SettingsScreen extends StatelessWidget {
               const Divider(indent: 68),
               SwitchListTile(
                 key: const Key('setting_auto_update_switch'),
+                shape: const RoundedRectangleBorder(
+                  borderRadius:
+                      BorderRadius.vertical(bottom: Radius.circular(16)),
+                ),
                 secondary: _SettingIcon(
                   icon: Icons.autorenew_rounded,
                   color: const Color(0xFF0284C7),
@@ -1188,37 +1229,9 @@ class SettingsScreen extends StatelessWidget {
                   'التحقق تلقائياً عند فتح التطبيق',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
-                subtitle: const Text('فحص صامت في الخلفية عند وجود رابط'),
+                subtitle: const Text('فحص صامت في الخلفية عند توفر إصدار أحدث'),
                 value: settings.autoCheckUpdates,
                 onChanged: (value) => settings.setAutoCheckUpdates(value),
-              ),
-              const Divider(indent: 68),
-              ListTile(
-                key: const Key('setting_update_url_tile'),
-                shape: const RoundedRectangleBorder(
-                  borderRadius:
-                      BorderRadius.vertical(bottom: Radius.circular(16)),
-                ),
-                leading: _SettingIcon(
-                  icon: Icons.link_rounded,
-                  color: const Color(0xFF7C3AED),
-                ),
-                title: const Text(
-                  'رابط مصدر التحديثات',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                subtitle: Text(
-                  settings.updateManifestUrl.trim().isEmpty
-                      ? 'غير محدد (يدعم version.json أو GitHub Releases)'
-                      : settings.updateManifestUrl.trim(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textDirection: settings.updateManifestUrl.trim().isEmpty
-                      ? TextDirection.rtl
-                      : TextDirection.ltr,
-                ),
-                trailing: const Icon(Icons.chevron_left_rounded),
-                onTap: () => _editUpdateUrl(context),
               ),
             ],
           ),
@@ -1238,110 +1251,6 @@ class SettingsScreen extends StatelessWidget {
               'تطبيق يعمل بدون إنترنت ويحفظ بياناتك محلياً على جهازك بأمان.',
             ),
           ),
-        ),
-      ],
-    );
-  }
-}
-
-class _UpdateUrlDialog extends StatefulWidget {
-  const _UpdateUrlDialog({required this.initialUrl});
-
-  final String initialUrl;
-
-  @override
-  State<_UpdateUrlDialog> createState() => _UpdateUrlDialogState();
-}
-
-class _UpdateUrlDialogState extends State<_UpdateUrlDialog> {
-  late final TextEditingController _controller;
-  String? _errorText;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.initialUrl);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    final value = _controller.text.trim();
-    if (value.isNotEmpty) {
-      final uri = Uri.tryParse(value);
-      if (uri == null ||
-          !uri.hasScheme ||
-          (uri.scheme != 'http' && uri.scheme != 'https')) {
-        setState(() => _errorText = 'أدخل رابطاً صحيحاً يبدأ بـ https://');
-        return;
-      }
-    }
-    Navigator.of(context).pop(value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    return AlertDialog(
-      title: const Text('رابط مصدر التحديثات'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Text(
-              'أدخل رابط ملف version.json المباشر أو رابط GitHub Releases API:',
-              style: theme.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 6),
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: Text(
-                'https://api.github.com/repos/OWNER/REPO/releases/latest',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: colors.primary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('update_url_field'),
-              controller: _controller,
-              autofocus: true,
-              keyboardType: TextInputType.url,
-              textDirection: TextDirection.ltr,
-              onChanged: (_) {
-                if (_errorText != null) setState(() => _errorText = null);
-              },
-              decoration: InputDecoration(
-                labelText: 'الرابط (URL)',
-                hintText: 'https://.../version.json',
-                errorText: _errorText,
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: <Widget>[
-        if (_controller.text.isNotEmpty)
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(''),
-            child: const Text('مسح'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('إلغاء'),
-        ),
-        FilledButton(
-          key: const Key('save_update_url_button'),
-          onPressed: _save,
-          child: const Text('حفظ'),
         ),
       ],
     );
@@ -1532,6 +1441,8 @@ class _CloudBackupsSheet extends StatelessWidget {
                                   context.read<IncomesProvider>();
                               final balanceProvider =
                                   context.read<BalanceProvider>();
+                              final recurringProvider =
+                                  context.read<RecurringProvider>();
                               final settingsProvider =
                                   context.read<SettingsProvider>();
                               final result = await context
@@ -1544,6 +1455,8 @@ class _CloudBackupsSheet extends StatelessWidget {
                                         settingsProvider.applyBackupSettings,
                                     onRestoreBalance:
                                         balanceProvider.restoreAll,
+                                    onRestoreRecurring:
+                                        recurringProvider.restoreAll,
                                   );
                               if (!context.mounted) return;
                               Navigator.of(context).pop();

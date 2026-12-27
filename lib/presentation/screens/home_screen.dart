@@ -13,13 +13,17 @@ import 'package:masarify/state/categories_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
 import 'package:masarify/state/family_provider.dart';
 import 'package:masarify/state/incomes_provider.dart';
+import 'package:masarify/state/recurring_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:provider/provider.dart';
 
 /// Main expenses dashboard showing period switcher, hero summary card,
-/// Arabic search & filter controls, active filter chips, and grouped list.
+/// Arabic search & filter controls, recurring dues, category budget alerts,
+/// active filter chips, and grouped list.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.onOpenRecurring});
+
+  final VoidCallback? onOpenRecurring;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -27,6 +31,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   late final TextEditingController _searchController;
+  bool _autoRecurringScheduled = false;
 
   @override
   void initState() {
@@ -40,6 +45,29 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _maybeProcessAutoRecurring(
+    RecurringProvider recurringProvider,
+    ExpensesProvider expensesProvider,
+  ) {
+    if (_autoRecurringScheduled || !recurringProvider.isLoaded) return;
+    _autoRecurringScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final logged =
+          await recurringProvider.processDueAutoItems(expensesProvider);
+      if (!mounted || logged <= 0) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            logged == 1
+                ? 'تم تسجيل مصروف متكرر تلقائياً'
+                : 'تم تسجيل $logged مصروفات متكررة تلقائياً',
+          ),
+        ),
+      );
+    });
   }
 
   Future<void> _openFilterSheet() async {
@@ -91,11 +119,14 @@ class _HomeScreenState extends State<HomeScreen> {
     final incomesProvider = context.watch<IncomesProvider>();
     final familyProvider = context.watch<FamilyProvider>();
     final categoriesProvider = context.watch<CategoriesProvider>();
+    final recurringProvider = context.watch<RecurringProvider>();
     final settings = context.watch<SettingsProvider>();
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final filter = expensesProvider.filter;
+
+    _maybeProcessAutoRecurring(recurringProvider, expensesProvider);
 
     final isFather = settings.familyRole.isFather;
     final receivedFromFather = isFather
@@ -107,6 +138,18 @@ class _HomeScreenState extends State<HomeScreen> {
       totalSpent: expensesProvider.totalAmount,
       range: expensesProvider.currentRange,
     );
+
+    final manualDue = recurringProvider.pendingManualDueItems;
+    final budgetAlerts = BudgetCalculator.evaluateCategoryBudgets(
+      categoriesProvider.activeCategories,
+      expensesProvider.spentByCategoryId,
+    )
+        .where(
+          (a) =>
+              a.status == CategoryBudgetStatus.warning80 ||
+              a.status == CategoryBudgetStatus.exceeded100,
+        )
+        .toList(growable: false);
 
     if (_searchController.text != filter.searchQuery &&
         filter.searchQuery.isEmpty) {
@@ -121,6 +164,7 @@ class _HomeScreenState extends State<HomeScreen> {
         await categoriesProvider.load();
         await expensesProvider.loadExpenses();
         await incomesProvider.load();
+        await recurringProvider.load();
       },
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -144,6 +188,197 @@ class _HomeScreenState extends State<HomeScreen> {
                     budget: budget,
                     onManageIncome: () => IncomeLedgerSheet.show(context),
                   ),
+                  if (manualDue.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Card(
+                      key: const Key('due_recurring_card'),
+                      color: const Color(0xFFD97706).withValues(alpha: 0.10),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Row(
+                              children: <Widget>[
+                                const Icon(
+                                  Icons.repeat_rounded,
+                                  color: Color(0xFFD97706),
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'مصاريف متكررة مستحقة (${manualDue.length})',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            ...manualDue.map((item) {
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Text(
+                                            item.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${CurrencyFormatter.format(item.amount, symbol: settings.currencySymbol)} · ${DatePeriodCalculator.formatShortDate(item.nextDueDate)}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              color: colors.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => recurringProvider
+                                          .skipDueOccurrence(item),
+                                      child: const Text('تخطي'),
+                                    ),
+                                    FilledButton.tonal(
+                                      key: Key(
+                                        'confirm_due_recurring_${item.id}',
+                                      ),
+                                      onPressed: () =>
+                                          recurringProvider.confirmManualDue(
+                                        item,
+                                        expensesProvider,
+                                      ),
+                                      child: const Text('تسجيل'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (budgetAlerts.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Card(
+                      key: const Key('category_budget_alerts_card'),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Row(
+                              children: <Widget>[
+                                Icon(
+                                  Icons.warning_amber_rounded,
+                                  color: budgetAlerts.any(
+                                    (a) =>
+                                        a.status ==
+                                        CategoryBudgetStatus.exceeded100,
+                                  )
+                                      ? colors.error
+                                      : const Color(0xFFD97706),
+                                  size: 19,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'تنبيهات ميزانيات الأقسام',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            ...budgetAlerts.map((alert) {
+                              final isExceeded = alert.status ==
+                                  CategoryBudgetStatus.exceeded100;
+                              final accent = isExceeded
+                                  ? colors.error
+                                  : const Color(0xFFD97706);
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: alert.category.id == null
+                                    ? null
+                                    : () => expensesProvider
+                                        .filterByCategory(alert.category.id!),
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 5),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: <Widget>[
+                                      Row(
+                                        children: <Widget>[
+                                          Expanded(
+                                            child: Text(
+                                              '${alert.category.name} (${alert.status.labelAr})',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.labelMedium
+                                                  ?.copyWith(
+                                                color: accent,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            '${alert.percent.toStringAsFixed(0)}%',
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              color: accent,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: LinearProgressIndicator(
+                                          value: (alert.percent / 100.0)
+                                              .clamp(0.0, 1.0),
+                                          minHeight: 5,
+                                          color: accent,
+                                          backgroundColor:
+                                              colors.surfaceContainerHighest,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${CurrencyFormatter.format(alert.spent, symbol: settings.currencySymbol)} / ${CurrencyFormatter.format(alert.budget, symbol: settings.currencySymbol)}',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                          color: colors.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   Row(
                     children: <Widget>[
@@ -169,6 +404,34 @@ class _HomeScreenState extends State<HomeScreen> {
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 14,
                               vertical: 12,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        height: 48,
+                        width: 48,
+                        child: Material(
+                          color: colors.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          child: InkWell(
+                            key: const Key('open_recurring_from_home_button'),
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: widget.onOpenRecurring,
+                            child: Tooltip(
+                              message: 'المصاريف المتكررة',
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  border:
+                                      Border.all(color: colors.outlineVariant),
+                                ),
+                                child: Icon(
+                                  Icons.repeat_rounded,
+                                  color: colors.primary,
+                                ),
+                              ),
                             ),
                           ),
                         ),

@@ -8,6 +8,7 @@ import 'package:masarify/data/models/expense_filter.dart';
 import 'package:masarify/data/models/expense_model.dart';
 import 'package:masarify/data/models/income_model.dart';
 import 'package:masarify/data/models/period_range.dart';
+import 'package:masarify/data/models/recurring_expense_model.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
 
 /// Aggregated spending summary for a single category inside the active view.
@@ -148,6 +149,28 @@ class ExpensesProvider extends ChangeNotifier {
       if (e.amount > best.amount) best = e;
     }
     return best;
+  }
+
+  /// Totals per category inside the currently loaded period/filter.
+  Map<int, double> get spentByCategoryId {
+    final totals = <int, double>{};
+    for (final e in _expenses) {
+      totals[e.categoryId] = (totals[e.categoryId] ?? 0.0) + e.amount;
+    }
+    return totals;
+  }
+
+  /// Sum of currently loaded expenses falling on today's local calendar date.
+  double get todayTotal {
+    final now = _clock();
+    return _expenses
+        .where(
+          (e) =>
+              e.date.year == now.year &&
+              e.date.month == now.month &&
+              e.date.day == now.day,
+        )
+        .fold<double>(0.0, (sum, e) => sum + e.amount);
   }
 
   /// Groups expenses by calendar day (preserving sort order for non-date sorts
@@ -439,8 +462,10 @@ class ExpensesProvider extends ChangeNotifier {
     String? note,
     String? calculationExpression,
     DateTime? date,
+    String? receiptImagePath,
   }) async {
     final now = _clock();
+    final trimmedReceipt = receiptImagePath?.trim();
     final created = await _repository.insert(
       ExpenseModel(
         amount: amount,
@@ -454,6 +479,10 @@ class ExpensesProvider extends ChangeNotifier {
         date: date ?? now,
         createdAt: now,
         updatedAt: now,
+        receiptImagePath:
+            (trimmedReceipt != null && trimmedReceipt.isNotEmpty)
+                ? trimmedReceipt
+                : null,
       ),
     );
     await loadExpenses();
@@ -486,8 +515,8 @@ class ExpensesProvider extends ChangeNotifier {
     return rows.fold<double>(0.0, (sum, e) => sum + e.amount);
   }
 
-  /// Builds a full backup v3 payload including optional incomes, settings,
-  /// balance accounts, and daily balance snapshots.
+  /// Builds a full backup v4 payload including optional incomes, settings,
+  /// balance accounts, daily balance snapshots, and recurring expenses.
   Future<({
     String json,
     int categoriesCount,
@@ -498,17 +527,20 @@ class ExpensesProvider extends ChangeNotifier {
     Map<String, dynamic>? settingsJson,
     List<BalanceAccount> balanceAccounts = const <BalanceAccount>[],
     List<DailyBalanceSnapshot> balanceSnapshots = const <DailyBalanceSnapshot>[],
+    List<RecurringExpenseModel> recurringExpenses =
+        const <RecurringExpenseModel>[],
   }) async {
     final data = await _repository.getAllForBackup();
     final payload = <String, dynamic>{
       'app': 'masarify',
-      'version': 3,
+      'version': 4,
       'exportedAt': _clock().toIso8601String(),
       'categories': data.categories.map((c) => c.toJson()).toList(),
       'expenses': data.expenses.map((e) => e.toJson()).toList(),
       'incomes': incomes.map((i) => i.toJson()).toList(),
       'balanceAccounts': balanceAccounts.map((a) => a.toJson()).toList(),
       'balanceSnapshots': balanceSnapshots.map((s) => s.toJson()).toList(),
+      'recurringExpenses': recurringExpenses.map((r) => r.toJson()).toList(),
       'settings': ?settingsJson,
     };
     return (
@@ -519,23 +551,26 @@ class ExpensesProvider extends ChangeNotifier {
     );
   }
 
-  /// Exports all categories, expenses, optional incomes/settings, and daily balances as JSON.
+  /// Exports all categories, expenses, optional incomes/settings, daily balances, and recurring rules as JSON.
   Future<String> exportBackupJson({
     List<IncomeModel> incomes = const <IncomeModel>[],
     Map<String, dynamic>? settingsJson,
     List<BalanceAccount> balanceAccounts = const <BalanceAccount>[],
     List<DailyBalanceSnapshot> balanceSnapshots = const <DailyBalanceSnapshot>[],
+    List<RecurringExpenseModel> recurringExpenses =
+        const <RecurringExpenseModel>[],
   }) async {
     final bundle = await exportBackupBundle(
       incomes: incomes,
       settingsJson: settingsJson,
       balanceAccounts: balanceAccounts,
       balanceSnapshots: balanceSnapshots,
+      recurringExpenses: recurringExpenses,
     );
     return bundle.json;
   }
 
-  /// Validates and restores a v1, v2, or v3 JSON backup.
+  /// Validates and restores a v1, v2, v3, or v4 JSON backup.
   Future<({
     int categoriesCount,
     int expensesCount,
@@ -548,6 +583,8 @@ class ExpensesProvider extends ChangeNotifier {
       List<BalanceAccount> accounts,
       List<DailyBalanceSnapshot> snapshots,
     )? onRestoreBalance,
+    Future<void> Function(List<RecurringExpenseModel> items)?
+        onRestoreRecurring,
   }) async {
     final decoded = jsonDecode(rawJson);
     if (decoded is! Map<String, dynamic>) {
@@ -596,9 +633,21 @@ class ExpensesProvider extends ChangeNotifier {
             .toList()
         : <DailyBalanceSnapshot>[];
 
+    final rawRecurring = decoded['recurringExpenses'];
+    final recurring = rawRecurring is List
+        ? rawRecurring
+            .whereType<Map<String, dynamic>>()
+            .map(RecurringExpenseModel.fromJson)
+            .where((r) => validCategoryIds.contains(r.categoryId))
+            .toList()
+        : <RecurringExpenseModel>[];
+
     await _repository.restoreFromBackup(categories, expenses);
     if (onRestoreIncomes != null && rawIncomes is List) {
       await onRestoreIncomes(incomes);
+    }
+    if (onRestoreRecurring != null && rawRecurring is List) {
+      await onRestoreRecurring(recurring);
     }
     if (onRestoreBalance != null &&
         rawBalanceAccounts is List &&

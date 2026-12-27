@@ -1,3 +1,4 @@
+import 'package:masarify/core/constants/asset_units.dart';
 import 'package:masarify/core/constants/category_presets.dart';
 import 'package:masarify/core/utils/arabic_normalizer.dart';
 import 'package:masarify/core/utils/date_period_calculator.dart';
@@ -17,6 +18,8 @@ typedef BalanceAccountEditorResult = ({
   double targetAmount,
   DateTime? targetDate,
   double investedCapital,
+  String unitCode,
+  double unitRate,
 });
 
 /// Bottom sheet for adding or editing a configurable daily balance account.
@@ -50,10 +53,12 @@ class _BalanceAccountEditorSheetState extends State<BalanceAccountEditorSheet> {
   late final TextEditingController _installmentController;
   late final TextEditingController _targetAmountController;
   late final TextEditingController _investedCapitalController;
+  late final TextEditingController _unitRateController;
   late BalanceAccountKind _kind;
   late String _iconKey;
   late int _colorValue;
   late bool _autoSyncFamilyAllowance;
+  late String _unitCode;
   DateTime? _targetDate;
   String? _errorText;
 
@@ -82,6 +87,13 @@ class _BalanceAccountEditorSheetState extends State<BalanceAccountEditorSheet> {
     _investedCapitalController = TextEditingController(
       text: _formatInitialNumber(e?.investedCapital ?? 0),
     );
+    _unitCode = e?.unitCode ?? AssetUnits.baseCode;
+    final initialRate = e?.unitRate ?? 1.0;
+    _unitRateController = TextEditingController(
+      text: (AssetUnits.isForeignOrGold(_unitCode) && initialRate != 1.0)
+          ? _formatInitialNumber(initialRate)
+          : '',
+    );
     _kind = e?.kind ?? BalanceAccountKind.asset;
     _iconKey = e?.iconKey ?? 'bank';
     _colorValue = e?.colorValue ?? CategoryPresets.colorCatalog.first;
@@ -98,6 +110,7 @@ class _BalanceAccountEditorSheetState extends State<BalanceAccountEditorSheet> {
     _installmentController.dispose();
     _targetAmountController.dispose();
     _investedCapitalController.dispose();
+    _unitRateController.dispose();
     super.dispose();
   }
 
@@ -151,6 +164,12 @@ class _BalanceAccountEditorSheetState extends State<BalanceAccountEditorSheet> {
         isCard ? 0.0 : _parsePositiveDouble(_targetAmountController.text);
     final investedCapital =
         isCard ? 0.0 : _parsePositiveDouble(_investedCapitalController.text);
+    final effectiveUnitCode = isCard ? AssetUnits.baseCode : _unitCode;
+    final parsedRate = _parsePositiveDouble(_unitRateController.text);
+    final effectiveRate =
+        (!isCard && AssetUnits.isForeignOrGold(effectiveUnitCode) && parsedRate > 0)
+            ? parsedRate
+            : 1.0;
 
     Navigator.of(context).pop((
       name: name,
@@ -165,6 +184,8 @@ class _BalanceAccountEditorSheetState extends State<BalanceAccountEditorSheet> {
       targetAmount: targetAmount,
       targetDate: isCard || targetAmount <= 0 ? null : _targetDate,
       investedCapital: investedCapital,
+      unitCode: effectiveUnitCode,
+      unitRate: effectiveRate,
     ));
   }
 
@@ -404,6 +425,43 @@ class _BalanceAccountEditorSheetState extends State<BalanceAccountEditorSheet> {
                   ),
                 ),
               ),
+              const SizedBox(height: 12),
+              Text(
+                'العملة / وحدة التقييم',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: AssetUnits.all.map((u) {
+                  return ChoiceChip(
+                    key: Key('unit_chip_${u.code}'),
+                    label: Text(u.labelAr),
+                    selected: _unitCode == u.code,
+                    onSelected: (_) => setState(() => _unitCode = u.code),
+                  );
+                }).toList(),
+              ),
+              if (AssetUnits.isForeignOrGold(_unitCode)) ...<Widget>[
+                const SizedBox(height: 8),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: TextField(
+                    key: const Key('balance_account_unit_rate_field'),
+                    controller: _unitRateController,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: 'سعر صرف مخصص اختياري (اتركه فارغاً للسعر العام)',
+                      hintText: AssetUnits.byCode(_unitCode).defaultRate.toString(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
             ],
             const SizedBox(height: 14),
             Text(

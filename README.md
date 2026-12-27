@@ -12,10 +12,16 @@
 - **تحديد يوم بداية الشهر** من الإعدادات (1–31) مع معالجة تلقائية للشهور الأقصر مثل فبراير.
 - **الوضع الداكن والفاتح (Dark / Light / System)** مع زر تبديل سريع من الشريط العلوي.
 - **تقارير ورسوم بيانية**: رسم دائري (Donut Chart) لتوزيع الأقسام ومخطط أعمدة لتتبع المصروفات خلال الفترة.
-- **نسخ احتياطي واستعادة** بصيغة JSON عبر الحافظة (إصدار `v3` يشمل الأقسام والمصروفات والرواتب والرصيد اليومي والإعدادات — مع استبعاد رمز القفل لأسباب أمنية)، بالإضافة إلى **النسخ الاحتياطي السحابي على جوجل (Firestore)**.
+- **نسخ احتياطي واستعادة** بصيغة JSON عبر الحافظة (إصدار `v4` يشمل الأقسام والمصروفات والرواتب والرصيد اليومي والمصاريف المتكررة والإعدادات — مع استبعاد رمز القفل لأسباب أمنية)، بالإضافة إلى **النسخ الاحتياطي السحابي على جوجل (Firestore)**.
 - **حماية التطبيق (App Lock)**: تفعيل رمز سري (`PIN` من 4–6 أرقام مُشفّر بـ `SHA-256 + salt`) و**الفتح بالبصمة** (`BiometricPrompt`) من الإعدادات مع خيار وقت القفل التلقائي بعد الخلفية (`فوراً` / `30 ث` / `1 د` / `5 د`).
+- **وضع الخصوصية السريع (`Privacy Mode`)**: زر عين سريع في الشريط العلوي لإخفاء جميع الأرقام المعروضة وتحويلها إلى `••••` (وحقول الرصيد اليومي إلى حقول مقنّعة)، مع إبقاء البحث وتصدير CSV/PDF بالأرقام الفعلية.
+- **ميزانيات وتنبيهات لكل قسم مصروف**: تحديد سقف شهري لكل قسم، مع بطاقة تنبيه تلقائية في الرئيسية وتلوين شريط التقدم بالبرتقالي عند الوصول إلى `80%` والأحمر عند `100%`، وتنبيه فوري بعد الحفظ عند تجاوز العتبة.
+- **المصاريف والاشتراكات المتكررة**: شاشة مستقلة لإضافة قواعد متكررة (`يومي` / `أسبوعي` / `شهري` / `سنوي`) مع خيار التسجيل التلقائي عند الاستحقاق أو التأكيد اليدوي من الرئيسية بضغطة زر.
+- **مسح الفواتير بالكاميرا (`OCR`) وإرفاق صورة الإيصال**: تصوير الفاتورة أو اختيارها من المعرض، وقراءة النص محلياً على الجهاز عبر Google Play Services ML Kit مع استخراج المبلغ والاسم والتاريخ وعرض مبالغ مقترحة ومعاينة الصورة وشارة `إيصال` في القائمة.
+- **ويدجت الشاشة الرئيسية واختصارات الإطلاق السريع**: ويدجت أندرويد أصلي يعرض ملخص اليوم والشهر والصافي (مع احترام وضع الخصوصية) وأزرار `+ مصروف` و`آلة حاسبة`، بالإضافة إلى 3 اختصارات عند الضغط المطوّل على أيقونة التطبيق وإمكانية تثبيت الويدجت من الإعدادات.
 - **صفحة الرصيد اليومي (`الرصيد`)**:
   - **11 قسماً جاهزاً** (`حساب البنك الأهلي`، `حساب بنك القاهرة`، `فودافون كاش`، `الكاش في المحفظة`، `المصروف المتبقي للزوجة والأولاد`، `رصيد جمعية`، `رصيد شقة العاشر`، `رصيد الحصالة`، `استثمار ثندر`، `رصيد النقطة` بموجب أو سالب، و`فيزا المشتريات`).
+  - **تعدد العملات والذهب**: دعم `USD`، `EUR`، `SAR`، `AED`، وذهب عيار `21` / `24` / `18` مع نافذة `أسعار الصرف والذهب` للتحويل اللحظي إلى عملة التطبيق وحفظ لقطة السعر والكمية يومياً.
   - **حساب مديونية فيزا المشتريات تلقائياً** من الفرق بين `حد فيزا المشتريات` و`الرصيد المتاح للشراء` مع عرض نسبة الاستخدام.
   - **مجموعان واضحان لحظياً**: `المجموع بدون فيزا المشتريات ومديونيتها` و`المجموع النهائي (الصافي)`.
   - **إضافة، تعديل، إعادة ترتيب، أرشفة وحذف أقسام الرصيد** مع الاحتفاظ بالتاريخ الكامل للأرصدة السابقة.
@@ -45,6 +51,7 @@ lib/
 ├── firebase_options.dart         # إعدادات Firebase (المشروع cedar-arcanum-l9nlt وقاعدة masarify-db)
 ├── core/
 │   ├── constants/
+│   │   ├── asset_units.dart      # سجل العملات الأجنبية وعيارات الذهب وحل أسعار الصرف
 │   │   ├── balance_presets.dart  # الأقسام الافتراضية الـ 11 لصفحة الرصيد اليومي
 │   │   └── category_presets.dart # كتالوج الأيقونات الآمن لـ tree-shaking والألوان والأقسام الافتراضية
 │   ├── export/
@@ -52,35 +59,41 @@ lib/
 │   │   └── export_platform_bridge.dart  # جسر أندرويد لمشاركة الملفات و PrintManager
 │   ├── firebase/
 │   │   └── firestore_error_info.dart # تنسيق أخطاء Firestore بشكل آمن
+│   ├── receipts/
+│   │   ├── receipt_parser.dart          # تحليل نصوص الفواتير العربية والإنجليزية واستخراج الإجمالي والتاريخ
+│   │   └── receipt_platform_bridge.dart # جسر أندرويد لتصوير/اختيار الإيصال وML Kit OCR
 │   ├── reminders/
 │   │   └── reminder_platform_bridge.dart # جسر أندرويد لجدولة إشعار التذكير اليومي
 │   ├── security/
 │   │   └── app_lock_service.dart # تجزئة PIN بـ SHA-256 + salt والتحقق بالبصمة
 │   ├── theme/
 │   │   └── app_theme.dart        # ثيم Material 3 الفاتح والداكن وخط Cairo
-│   └── utils/
-│       ├── arabic_normalizer.dart      # توحيد النص العربي والأرقام للبحث
-│       ├── balance_analytics.dart      # تحليلات الرصيد اليومي والمطابقة والالتزامات والأهداف وROI
-│       ├── budget_calculator.dart      # حساب الرصيد المتبقي ونسبة الصرف مقابل الأيام
-│       ├── calculator_engine.dart      # محرك الآلة الحاسبة وأولويات العمليات
-│       ├── currency_formatter.dart     # تنسيق المبالغ والعملة
-│       └── date_period_calculator.dart # حساب الفترات نصف المفتوحة [start, end)
+│   ├── utils/
+│   │   ├── arabic_normalizer.dart      # توحيد النص العربي والأرقام للبحث
+│   │   ├── balance_analytics.dart      # تحليلات الرصيد اليومي والمطابقة والالتزامات والأهداف وROI
+│   │   ├── budget_calculator.dart      # حساب الرصيد المتبقي ونسبة الصرف وتقييم ميزانيات الأقسام
+│   │   ├── calculator_engine.dart      # محرك الآلة الحاسبة وأولويات العمليات
+│   │   ├── currency_formatter.dart     # تنسيق المبالغ والعملة مع دعم وضع الخصوصية
+│   │   └── date_period_calculator.dart # حساب الفترات نصف المفتوحة [start, end)
+│   └── widget/
+│       └── home_widget_bridge.dart     # جسر أندرويد لتحديث الويدجت واختصارات الإطلاق السريع
 ├── data/
 │   ├── cloud/
 │   │   └── cloud_backend_service.dart  # خدمة Firebase Auth + Firestore + InMemory للاختبارات
 │   ├── database/
-│   │   └── app_database.dart           # قاعدة بيانات SQLite (Schema v4) والترحيل (migrations)
-│   ├── models/                         # نماذج البيانات (Category, Expense, Income, Balance, Family, Settings, Period)
+│   │   └── app_database.dart           # قاعدة بيانات SQLite (Schema v5) والترحيل (migrations)
+│   ├── models/                         # نماذج البيانات (Category, Expense, Income, Recurring, Balance, Family, Settings, Period)
 │   └── repositories/                   # العقود (Interfaces) + تطبيقات SQLite/SharedPrefs + InMemory للاختبارات
 ├── state/
-│   ├── settings_provider.dart    # إدارة الثيم وبداية الشهر والأسبوع والعملة وحجم الخط والقفل والتذكير اليومي
-│   ├── categories_provider.dart  # إدارة الأقسام والترتيب وعدد مصروفات كل قسم
-│   ├── balance_provider.dart     # إدارة أقسام الرصيد اليومي واللقطات وفلاتر المخططات
-│   ├── expenses_provider.dart    # إدارة المصروفات والفترات والفلاتر والتحليلات والنسخ الاحتياطي v3
+│   ├── settings_provider.dart    # إدارة الثيم وبداية الشهر والأسبوع والعملة وحجم الخط والقفل والخصوصية وأسعار الصرف
+│   ├── categories_provider.dart  # إدارة الأقسام وميزانياتها والترتيب وعدد مصروفات كل قسم
+│   ├── balance_provider.dart     # إدارة أقسام الرصيد اليومي والعملات/الذهب واللقطات وفلاتر المخططات
+│   ├── recurring_provider.dart   # إدارة قواعد المصاريف المتكررة والتسجيل التلقائي واليدوي
+│   ├── expenses_provider.dart    # إدارة المصروفات والفترات والفلاتر والتحليلات والنسخ الاحتياطي v4
 │   ├── incomes_provider.dart     # إدارة الراتب والمصروف والبنود الإضافية
 │   └── family_provider.dart      # إدارة مجموعة الأسرة والمزامنة اللحظية والنسخ السحابي
 └── presentation/
-    ├── screens/                  # الشاشات (AppShell, Home, DailyBalance, AddEditExpense, Reports, Family, MemberDetail, Categories, Settings)
+    ├── screens/                  # الشاشات (AppShell, Home, DailyBalance, AddEditExpense, RecurringExpenses, Reports, Family, MemberDetail, Categories, Settings)
     └── widgets/                  # المكونات (AppLockGate, PeriodHeader, CalculatorPad, BalanceLineChart, BalanceWeekCompareChart, BalanceAccountEditorSheet, IncomeLedgerSheet, Charts, Sheets)
 ```
 
@@ -89,6 +102,8 @@ lib/
 - `com.masarify.app/security` — التحقق بالبصمة (`BiometricPrompt` / `BiometricManager`, صلاحية `USE_BIOMETRIC`).
 - `com.masarify.app/export` — مشاركة ملفات CSV عبر `FileProvider` وطباعة/حفظ PDF عبر `WebView` + `PrintManager`.
 - `com.masarify.app/reminders` — جدولة التذكير اليومي عبر `AlarmManager` و `DailyReminderReceiver` (`POST_NOTIFICATIONS`، `RECEIVE_BOOT_COMPLETED`).
+- `com.masarify.app/widget` — تحديث ملخص ويدجت الشاشة الرئيسية (`MasarifyWidgetProvider`) وتثبيت الويدجت وتمرير اختصارات الإطلاق السريع (`shortcuts.xml`).
+- `com.masarify.app/receipts` — تصوير/اختيار صورة الإيصال وتصغيرها وحفظها في `filesDir/receipts/` والتعرف الضوئي على النص عبر Google Play Services ML Kit OCR (بدون طلب صلاحية `CAMERA` التشغيلية).
 
 ## إعداد السحابة (Firebase & Google Cloud)
 - **المشروع**: `cedar-arcanum-l9nlt` (منطقة `europe-west2`)
@@ -105,8 +120,8 @@ lib/
 
 ### 2. تعديل قاعدة البيانات (Schema Migration)
 عند إضافة عمود أو جدول جديد في `lib/data/database/app_database.dart`:
-1. ارفع قيمة `AppDatabase.schemaVersion` (حالياً `4`؛ مثلاً إلى `5`).
-2. أضف كود الترقية داخل `_onUpgrade` (مثلاً `if (oldVersion < 5) { ... }`).
+1. ارفع قيمة `AppDatabase.schemaVersion` (حالياً `5`؛ مثلاً إلى `6`).
+2. أضف كود الترقية داخل `_onUpgrade` (مثلاً `if (oldVersion < 6) { ... }`).
 3. حدّث الموديل والـ repository والنسخ الاحتياطي (`toJson` / `fromJson`).
 4. أضف اختباراً في `test/sqlite_repository_test.dart`.
 
@@ -135,22 +150,11 @@ flutter build apk --split-per-abi --release
 
 ## التحديث التلقائي من داخل التطبيق (In-App APK Updater)
 
-يدعم التطبيق مجاناً طريقتين للتحقق من التحديثات من **الإعدادات ← تحديثات التطبيق (OTA)**:
+يعمل التحقق من التحديثات **في الخلفية بصمت** عبر رابط مخفي تماماً من واجهة المستخدم (`kDefaultUpdateManifestUrl` في `lib/core/update/update_models.dart`)، مع زر **التحقق من التحديثات الآن** ومفتاح الفحص التلقائي في **الإعدادات ← تحديثات التطبيق (OTA)**.
 
-1. **ملف `version.json` مباشر** (مثال موجود في جذر المشروع):
-```json
-{
-  "versionCode": 3,
-  "versionName": "1.2.0",
-  "arm64ApkUrl": "https://github.com/awolf651419-dotcom/masarify/releases/download/v1.2.0/masarify-v1.2.0-arm64.apk",
-  "universalApkUrl": "https://github.com/awolf651419-dotcom/masarify/releases/download/v1.2.0/masarify-v1.2.0.apk",
-  "arm64Sha256": "<sha256>",
-  "sha256": "<sha256>",
-  "releaseNotes": "ملخص الميزات والتحسينات الجديدة",
-  "mandatory": false
-}
-```
-2. **GitHub Releases API مباشرة (مضبوط افتراضياً داخل التطبيق):**
+يدعم المحرك طريقتين:
+1. **ملف `version.json` مباشر** (مثال موجود في جذر المشروع).
+2. **GitHub Releases API مباشرة** (مضبوط افتراضياً بشكل مخفي داخل الكود):
 ```text
 https://api.github.com/repos/awolf651419-dotcom/masarify/releases/latest
 ```

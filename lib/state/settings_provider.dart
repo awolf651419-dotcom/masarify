@@ -1,10 +1,11 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:masarify/core/utils/currency_formatter.dart';
 import 'package:masarify/data/models/app_settings.dart';
 import 'package:masarify/data/models/family_models.dart';
 import 'package:masarify/data/repositories/settings_repository.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Holds and persists user preferences (theme, font scale, month/week start,
-/// currency, OTA settings, and family role/display name).
+/// currency, privacy mode, exchange/gold rates, OTA settings, and family role).
 class SettingsProvider extends ChangeNotifier {
   SettingsProvider(this._repository);
 
@@ -34,9 +35,13 @@ class SettingsProvider extends ChangeNotifier {
   bool get dailyBalanceReminderEnabled => _settings.dailyBalanceReminderEnabled;
   int get dailyBalanceReminderHour => _settings.dailyBalanceReminderHour;
   int get dailyBalanceReminderMinute => _settings.dailyBalanceReminderMinute;
+  bool get privacyModeEnabled => _settings.privacyModeEnabled;
+  Map<String, double> get assetRates =>
+      Map<String, double>.unmodifiable(_settings.assetRates);
 
   Future<void> load() async {
     _settings = await _repository.load();
+    CurrencyFormatter.privacyMode = _settings.privacyModeEnabled;
     _loaded = true;
     notifyListeners();
   }
@@ -53,6 +58,38 @@ class SettingsProvider extends ChangeNotifier {
         ? ThemeMode.light
         : ThemeMode.dark;
     await setThemeMode(nextMode);
+  }
+
+  Future<void> setPrivacyMode(bool enabled) async {
+    if (_settings.privacyModeEnabled == enabled &&
+        CurrencyFormatter.privacyMode == enabled) {
+      return;
+    }
+    _settings = _settings.copyWith(privacyModeEnabled: enabled);
+    CurrencyFormatter.privacyMode = enabled;
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
+  Future<void> togglePrivacyMode() =>
+      setPrivacyMode(!_settings.privacyModeEnabled);
+
+  Future<void> setAssetRate(String unitCode, double rate) async {
+    final normalized = unitCode.trim().toUpperCase();
+    if (normalized.isEmpty || rate <= 0) return;
+    final next = Map<String, double>.from(_settings.assetRates)
+      ..[normalized] = rate;
+    await setAssetRates(next);
+  }
+
+  Future<void> setAssetRates(Map<String, double> rates) async {
+    final sanitized = <String, double>{
+      for (final entry in rates.entries)
+        if (entry.value > 0) entry.key.trim().toUpperCase(): entry.value,
+    };
+    _settings = _settings.copyWith(assetRates: sanitized);
+    notifyListeners();
+    await _repository.save(_settings);
   }
 
   Future<void> setMonthStartDay(int day) async {
@@ -178,6 +215,17 @@ class SettingsProvider extends ChangeNotifier {
   }
 
   Future<void> applyBackupSettings(Map<String, dynamic> json) async {
+    Map<String, double>? restoredRates;
+    final rawRates = json['assetRates'];
+    if (rawRates is Map) {
+      restoredRates = <String, double>{};
+      rawRates.forEach((k, v) {
+        if (k is String && v is num && v > 0) {
+          restoredRates![k] = v.toDouble();
+        }
+      });
+    }
+
     final next = _settings.copyWith(
       monthStartDay: (json['monthStartDay'] as num?)?.toInt(),
       weekStartDay: (json['weekStartDay'] as num?)?.toInt(),
@@ -191,8 +239,11 @@ class SettingsProvider extends ChangeNotifier {
           (json['dailyBalanceReminderHour'] as num?)?.toInt(),
       dailyBalanceReminderMinute:
           (json['dailyBalanceReminderMinute'] as num?)?.toInt(),
+      privacyModeEnabled: json['privacyModeEnabled'] as bool?,
+      assetRates: restoredRates,
     );
     _settings = next;
+    CurrencyFormatter.privacyMode = _settings.privacyModeEnabled;
     notifyListeners();
     await _repository.save(_settings);
   }

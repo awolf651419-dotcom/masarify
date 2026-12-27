@@ -1,7 +1,9 @@
+import 'package:masarify/core/utils/currency_formatter.dart';
 import 'package:masarify/data/models/category_model.dart';
 import 'package:masarify/presentation/widgets/category_editor_sheet.dart';
 import 'package:masarify/state/categories_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/settings_provider.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -17,6 +19,7 @@ class CategoriesScreen extends StatelessWidget {
           name: result.name,
           iconKey: result.iconKey,
           colorValue: result.colorValue,
+          monthlyBudget: result.monthlyBudget,
         );
   }
 
@@ -28,6 +31,7 @@ class CategoriesScreen extends StatelessWidget {
             name: result.name,
             iconKey: result.iconKey,
             colorValue: result.colorValue,
+            monthlyBudget: result.monthlyBudget,
           ),
         );
   }
@@ -127,6 +131,7 @@ class CategoriesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CategoriesProvider>();
+    final currency = context.watch<SettingsProvider>().currencySymbol;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final active = provider.activeCategories;
@@ -225,9 +230,8 @@ class CategoriesScreen extends StatelessWidget {
                                   ),
                                 ),
                                 Text(
-                                  count == 0
-                                      ? 'لا توجد مصروفات'
-                                      : '$count عملية مصروف',
+                                  '${count == 0 ? "لا توجد مصروفات" : "$count عملية مصروف"}'
+                                  '${cat.monthlyBudget > 0 ? " · سقف: ${CurrencyFormatter.format(cat.monthlyBudget, symbol: currency)}" : ""}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.bodySmall?.copyWith(

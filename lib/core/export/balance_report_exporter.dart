@@ -111,11 +111,11 @@ class BalanceReportExporter {
         '<td dir="ltr">${_htmlEscape(snap.dateKey)}</td>',
         ...activeAccounts.map((a) {
           final val = a.id == null ? 0.0 : snap.valueForAccount(a.id!);
-          return '<td dir="ltr">${_htmlEscape(CurrencyFormatter.formatNumber(val))}</td>';
+          return '<td dir="ltr">${_htmlEscape(CurrencyFormatter.formatNumber(val, respectPrivacy: false))}</td>';
         }),
-        '<td dir="ltr" class="debt">${_htmlEscape(CurrencyFormatter.formatNumber(snap.totalCreditCardDebt))}</td>',
-        '<td dir="ltr">${_htmlEscape(CurrencyFormatter.formatNumber(snap.totalWithoutCreditCard))}</td>',
-        '<td dir="ltr" class="net">${_htmlEscape(CurrencyFormatter.formatNumber(snap.finalNetTotal))}</td>',
+        '<td dir="ltr" class="debt">${_htmlEscape(CurrencyFormatter.formatNumber(snap.totalCreditCardDebt, respectPrivacy: false))}</td>',
+        '<td dir="ltr">${_htmlEscape(CurrencyFormatter.formatNumber(snap.totalWithoutCreditCard, respectPrivacy: false))}</td>',
+        '<td dir="ltr" class="net">${_htmlEscape(CurrencyFormatter.formatNumber(snap.finalNetTotal, respectPrivacy: false))}</td>',
       ].join();
       return '<tr>$cells</tr>';
     }).join();
@@ -129,10 +129,10 @@ class BalanceReportExporter {
     <tr><th>الحساب</th><th>موعد السداد</th><th>المتبقي</th><th>المبلغ المتوقع</th></tr>
   </thead>
   <tbody>
-    ${obligations.obligations.map((o) => '<tr><td>${_htmlEscape(o.accountName)}</td><td dir="ltr">${_htmlEscape(DailyBalanceSnapshot.formatDateKey(o.nextDueDate))}</td><td>${o.daysUntilDue} يوم</td><td dir="ltr">${_htmlEscape(CurrencyFormatter.format(o.amountDue, symbol: currencySymbol))}</td></tr>').join()}
+    ${obligations.obligations.map((o) => '<tr><td>${_htmlEscape(o.accountName)}</td><td dir="ltr">${_htmlEscape(DailyBalanceSnapshot.formatDateKey(o.nextDueDate))}</td><td>${o.daysUntilDue} يوم</td><td dir="ltr">${_htmlEscape(CurrencyFormatter.format(o.amountDue, symbol: currencySymbol, respectPrivacy: false))}</td></tr>').join()}
   </tbody>
 </table>
-<p><strong>السيولة المتوقعة بعد سداد المستحقات:</strong> <span dir="ltr">${_htmlEscape(CurrencyFormatter.format(obligations.projectedLiquidityAfterDues, symbol: currencySymbol))}</span></p>
+<p><strong>السيولة المتوقعة بعد سداد المستحقات:</strong> <span dir="ltr">${_htmlEscape(CurrencyFormatter.format(obligations.projectedLiquidityAfterDues, symbol: currencySymbol, respectPrivacy: false))}</span></p>
 ''';
 
     return '''<!DOCTYPE html>
@@ -162,9 +162,9 @@ class BalanceReportExporter {
   <div class="meta">الفترة: $safePeriod · العملة: $safeCurrency · تاريخ الإنشاء: ${_htmlEscape(DatePeriodCalculator.formatShortDate(DateTime.now()))}</div>
   <div class="kpis">
     <div class="kpi"><div class="kpi-label">عدد الأيام المسجلة</div><div class="kpi-val">${insights.recordedDays}</div></div>
-    <div class="kpi"><div class="kpi-label">آخر صافي مسجل</div><div class="kpi-val" dir="ltr">${_htmlEscape(CurrencyFormatter.format(insights.latestValue, symbol: currencySymbol))}</div></div>
-    <div class="kpi"><div class="kpi-label">التغير في الفترة</div><div class="kpi-val" dir="ltr">${_htmlEscape(CurrencyFormatter.format(insights.periodChange, symbol: currencySymbol))}</div></div>
-    <div class="kpi"><div class="kpi-label">المتوسط اليومي</div><div class="kpi-val" dir="ltr">${_htmlEscape(CurrencyFormatter.format(insights.averageValue, symbol: currencySymbol))}</div></div>
+    <div class="kpi"><div class="kpi-label">آخر صافي مسجل</div><div class="kpi-val" dir="ltr">${_htmlEscape(CurrencyFormatter.format(insights.latestValue, symbol: currencySymbol, respectPrivacy: false))}</div></div>
+    <div class="kpi"><div class="kpi-label">التغير في الفترة</div><div class="kpi-val" dir="ltr">${_htmlEscape(CurrencyFormatter.format(insights.periodChange, symbol: currencySymbol, respectPrivacy: false))}</div></div>
+    <div class="kpi"><div class="kpi-label">المتوسط اليومي</div><div class="kpi-val" dir="ltr">${_htmlEscape(CurrencyFormatter.format(insights.averageValue, symbol: currencySymbol, respectPrivacy: false))}</div></div>
   </div>
   <h2>تفاصيل الأرصدة اليومية</h2>
   <table>
