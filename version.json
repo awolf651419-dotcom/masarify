@@ -1,11 +1,11 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2.0",
-  "arm64ApkUrl": "https://raw.githubusercontent.com/awolf651419-dotcom/masarify/ota-releases/masarify-v1.2.0-arm64.apk",
-  "universalApkUrl": "https://raw.githubusercontent.com/awolf651419-dotcom/masarify/ota-releases/masarify-v1.2.0.apk",
-  "arm64Sha256": "9c201380d47bfc0fab7d61496de9839d497d6843bcd7d3b0826aadbf0a93b553",
-  "sha256": "9a12b9bd34910d55b240ce2792d8a24cee316b20e471fa5ab49f504127ae2554",
-  "releaseNotes": "تحديث ضخم (v1.2.0): صفحة الرصيد اليومي مع حساب مديونية الفيزا والمخططات ومقارنة الأسابيع، قفل التطبيق بالرمز السري (PIN) والبصمة، ميزانيات وتنبيهات الأقسام (80%/100%)، المصاريف والاشتراكات المتكررة، وضع الخصوصية السريع، ويدجت الشاشة الرئيسية واختصارات الإطلاق السريع، تعدد العملات والذهب، مسح الفواتير بالكاميرا (OCR) وإرفاق الإيصال، إدارة ميزانية الأسرة والنسخ الاحتياطي السحابي على جوجل، وتكبير/تصغير الخط، مع إخفاء رابط التحديثات من الواجهة.",
+  "versionCode": 4,
+  "versionName": "1.2.1",
+  "arm64ApkUrl": "https://raw.githubusercontent.com/awolf651419-dotcom/masarify/ota-releases/masarify-v1.2.1-arm64.apk",
+  "universalApkUrl": "https://raw.githubusercontent.com/awolf651419-dotcom/masarify/ota-releases/masarify-v1.2.1.apk",
+  "arm64Sha256": "07ddb7505d95becb410ea1202003f04937fd68bb0af1753099abeb98dc338f1b",
+  "sha256": "f8090a6c55d899fd8652b8ac04453c67fd89642dd4e056f55f66359f0e4abdfb",
+  "releaseNotes": "تحديث (v1.2.1): إصلاح تسجيل الدخول بحساب جوجل ومزامنة الأسرة والنسخ الاحتياطي السحابي (تسجيل بصمات SHA-1/SHA-256 ومزامنة google-services.json)، تحسين فتح صفحة الدخول عبر Chrome Custom Tabs على أندرويد 11+، وإظهار رسائل خطأ عربية واضحة في الإعدادات والأسرة.",
   "mandatory": false,
-  "publishedAt": "2026-12-27T09:53:20Z"
+  "publishedAt": "2026-12-27T10:50:25Z"
 }
