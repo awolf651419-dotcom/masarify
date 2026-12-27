@@ -10,6 +10,11 @@ class ExpenseModel {
     required this.date,
     required this.createdAt,
     required this.updatedAt,
+    this.memberUid,
+    this.memberName,
+    this.memberRole,
+    this.familyId,
+    this.remoteId,
   });
 
   final int? id;
@@ -26,6 +31,13 @@ class ExpenseModel {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// Optional family attribution & cloud sync metadata (SQLite v2).
+  final String? memberUid;
+  final String? memberName;
+  final String? memberRole;
+  final String? familyId;
+  final String? remoteId;
+
   ExpenseModel copyWith({
     int? id,
     double? amount,
@@ -38,6 +50,11 @@ class ExpenseModel {
     DateTime? date,
     DateTime? createdAt,
     DateTime? updatedAt,
+    String? memberUid,
+    String? memberName,
+    String? memberRole,
+    String? familyId,
+    String? remoteId,
   }) {
     return ExpenseModel(
       id: id ?? this.id,
@@ -51,6 +68,11 @@ class ExpenseModel {
       date: date ?? this.date,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      memberUid: memberUid ?? this.memberUid,
+      memberName: memberName ?? this.memberName,
+      memberRole: memberRole ?? this.memberRole,
+      familyId: familyId ?? this.familyId,
+      remoteId: remoteId ?? this.remoteId,
     );
   }
 
@@ -65,6 +87,11 @@ class ExpenseModel {
       'date': date.millisecondsSinceEpoch,
       'created_at': createdAt.millisecondsSinceEpoch,
       'updated_at': updatedAt.millisecondsSinceEpoch,
+      'member_uid': memberUid,
+      'member_name': memberName,
+      'member_role': memberRole,
+      'family_id': familyId,
+      'remote_id': remoteId,
     };
   }
 
@@ -84,6 +111,11 @@ class ExpenseModel {
       updatedAt: DateTime.fromMillisecondsSinceEpoch(
         (map['updated_at'] as int?) ?? 0,
       ),
+      memberUid: map['member_uid'] as String?,
+      memberName: map['member_name'] as String?,
+      memberRole: map['member_role'] as String?,
+      familyId: map['family_id'] as String?,
+      remoteId: map['remote_id'] as String?,
     );
   }
 
@@ -97,6 +129,11 @@ class ExpenseModel {
         'date': date.toIso8601String(),
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
+        'memberUid': memberUid,
+        'memberName': memberName,
+        'memberRole': memberRole,
+        'familyId': familyId,
+        'remoteId': remoteId,
       };
 
   factory ExpenseModel.fromJson(Map<String, dynamic> json) {
@@ -112,6 +149,11 @@ class ExpenseModel {
       date: DateTime.tryParse((json['date'] as String?) ?? '') ?? now,
       createdAt: DateTime.tryParse((json['createdAt'] as String?) ?? '') ?? now,
       updatedAt: DateTime.tryParse((json['updatedAt'] as String?) ?? '') ?? now,
+      memberUid: json['memberUid'] as String?,
+      memberName: json['memberName'] as String?,
+      memberRole: json['memberRole'] as String?,
+      familyId: json['familyId'] as String?,
+      remoteId: json['remoteId'] as String?,
     );
   }
 
@@ -125,7 +167,9 @@ class ExpenseModel {
         other.title == title &&
         other.note == note &&
         other.calculationExpression == calculationExpression &&
-        other.date == date;
+        other.date == date &&
+        other.memberUid == memberUid &&
+        other.remoteId == remoteId;
   }
 
   @override
@@ -137,5 +181,7 @@ class ExpenseModel {
         note,
         calculationExpression,
         date,
+        memberUid,
+        remoteId,
       );
 }

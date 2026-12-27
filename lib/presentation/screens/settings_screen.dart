@@ -5,6 +5,8 @@ import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/data/models/period_range.dart';
 import 'package:masarify/presentation/widgets/update_dialog.dart';
 import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/family_provider.dart';
+import 'package:masarify/state/incomes_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:masarify/state/update_provider.dart';
 import 'package:provider/provider.dart';
@@ -178,7 +180,14 @@ class SettingsScreen extends StatelessWidget {
   }
 
   Future<void> _exportBackup(BuildContext context) async {
-    final json = await context.read<ExpensesProvider>().exportBackupJson();
+    final expenses = context.read<ExpensesProvider>();
+    final incomes = await context.read<IncomesProvider>().getAllForBackup();
+    if (!context.mounted) return;
+    final settings = context.read<SettingsProvider>().settings;
+    final json = await expenses.exportBackupJson(
+      incomes: incomes,
+      settingsJson: settings.toBackupJson(),
+    );
     await Clipboard.setData(ClipboardData(text: json));
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -188,54 +197,84 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _uploadCloudBackup(BuildContext context) async {
+    final familyProvider = context.read<FamilyProvider>();
+    final expensesProvider = context.read<ExpensesProvider>();
+    final incomesProvider = context.read<IncomesProvider>();
+    final settingsProvider = context.read<SettingsProvider>();
+
+    if (!familyProvider.isSignedIn) {
+      final ok = await familyProvider.signInWithGoogle();
+      if (!ok || !context.mounted) return;
+    }
+
+    final incomes = await incomesProvider.getAllForBackup();
+    final bundle = await expensesProvider.exportBackupBundle(
+      incomes: incomes,
+      settingsJson: settingsProvider.settings.toBackupJson(),
+    );
+    final label =
+        'نسخة ${DatePeriodCalculator.formatShortDate(DateTime.now())}';
+    final uploaded = await familyProvider.uploadCloudBackup(
+      label: label,
+      payloadJson: bundle.json,
+      categoriesCount: bundle.categoriesCount,
+      expensesCount: bundle.expensesCount,
+      incomesCount: bundle.incomesCount,
+    );
+    if (!context.mounted) return;
+    if (uploaded != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'تم حفظ النسخة الاحتياطية على جوجل (${bundle.categoriesCount} قسم، ${bundle.expensesCount} مصروف، ${bundle.incomesCount} دخل)',
+          ),
+        ),
+      );
+    } else if (familyProvider.errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(familyProvider.errorMessage!)),
+      );
+    }
+  }
+
+  Future<void> _openCloudBackupsSheet(BuildContext context) async {
+    final familyProvider = context.read<FamilyProvider>();
+    if (!familyProvider.isSignedIn) {
+      final ok = await familyProvider.signInWithGoogle();
+      if (!ok || !context.mounted) return;
+    }
+    await familyProvider.loadCloudBackups();
+    if (!context.mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const _CloudBackupsSheet(),
+    );
+  }
+
   Future<void> _importBackup(BuildContext context) async {
-    final controller = TextEditingController();
     final rawJson = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('استعادة نسخة احتياطية'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Text(
-              'الصق نص النسخة الاحتياطية (JSON). سيتم استبدال البيانات الحالية بالبيانات المستعادة.',
-              style: Theme.of(ctx).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              maxLines: 6,
-              textDirection: TextDirection.ltr,
-              decoration: const InputDecoration(
-                hintText: '{ "categories": [...], "expenses": [...] }',
-              ),
-            ),
-          ],
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: const Text('استعادة'),
-          ),
-        ],
-      ),
+      builder: (_) => const _ImportJsonDialog(),
     );
-    controller.dispose();
     if (rawJson == null || rawJson.isEmpty || !context.mounted) return;
 
     try {
-      final result =
-          await context.read<ExpensesProvider>().importBackupJson(rawJson);
+      final incomesProvider = context.read<IncomesProvider>();
+      final settingsProvider = context.read<SettingsProvider>();
+      final result = await context.read<ExpensesProvider>().importBackupJson(
+            rawJson,
+            onRestoreIncomes: incomesProvider.restoreAll,
+            onRestoreSettings: settingsProvider.applyBackupSettings,
+          );
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'تمت الاستعادة بنجاح (${result.categoriesCount} قسم، ${result.expensesCount} مصروف)',
+            'تمت الاستعادة بنجاح (${result.categoriesCount} قسم، ${result.expensesCount} مصروف، ${result.incomesCount} دخل)',
           ),
         ),
       );
@@ -325,6 +364,7 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsProvider>();
     final updateProvider = context.watch<UpdateProvider>();
+    final familyProvider = context.watch<FamilyProvider>();
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final installedVersion =
@@ -517,6 +557,192 @@ class SettingsScreen extends StatelessWidget {
                   ],
                 ),
               ),
+              const Divider(indent: 68),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        _SettingIcon(
+                          icon: Icons.text_fields_rounded,
+                          color: const Color(0xFF0284C7),
+                        ),
+                        const SizedBox(width: 14),
+                        const Expanded(
+                          child: Text(
+                            'حجم خط التطبيق',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${(settings.fontScale * 100).round()}%',
+                          key: const Key('font_scale_value_text'),
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: <Widget>[
+                        IconButton.outlined(
+                          key: const Key('font_scale_decrease'),
+                          tooltip: 'تصغير الخط',
+                          icon: const Icon(Icons.remove_rounded),
+                          onPressed: settings.fontScale <= 0.85
+                              ? null
+                              : () => settings
+                                  .setFontScale(settings.fontScale - 0.05),
+                        ),
+                        Expanded(
+                          child: Slider(
+                            key: const Key('font_scale_slider'),
+                            value: settings.fontScale.clamp(0.85, 1.35),
+                            min: 0.85,
+                            max: 1.35,
+                            divisions: 10,
+                            label: '${(settings.fontScale * 100).round()}%',
+                            onChanged: (value) => settings.setFontScale(value),
+                          ),
+                        ),
+                        IconButton.outlined(
+                          key: const Key('font_scale_increase'),
+                          tooltip: 'تكبير الخط',
+                          icon: const Icon(Icons.add_rounded),
+                          onPressed: settings.fontScale >= 1.35
+                              ? null
+                              : () => settings
+                                  .setFontScale(settings.fontScale + 0.05),
+                        ),
+                      ],
+                    ),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.center,
+                      children: <({String label, double scale})>[
+                        (label: 'صغير', scale: 0.9),
+                        (label: 'عادي', scale: 1.0),
+                        (label: 'كبير', scale: 1.15),
+                        (label: 'كبير جداً', scale: 1.3),
+                      ].map((preset) {
+                        final selected =
+                            (settings.fontScale - preset.scale).abs() < 0.025;
+                        return ChoiceChip(
+                          label: Text(preset.label),
+                          selected: selected,
+                          onSelected: (_) =>
+                              settings.setFontScale(preset.scale),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Text(
+                        'معاينة: مصروفات اليوم 150 ج.م — مواصلات وأكل',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        _SectionLabel(label: 'النسخ الاحتياطي على جوجل (سحابي)'),
+        Card(
+          child: Column(
+            children: <Widget>[
+              if (!familyProvider.isSignedIn)
+                ListTile(
+                  key: const Key('cloud_backup_signin_tile'),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  leading: _SettingIcon(
+                    icon: Icons.cloud_outlined,
+                    color: const Color(0xFF2563EB),
+                  ),
+                  title: const Text(
+                    'تسجيل الدخول بحساب جوجل',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    'اربط حسابك لحفظ واستعادة نسخ احتياطية سحابية في أي وقت',
+                  ),
+                  trailing: const Icon(Icons.chevron_left_rounded),
+                  onTap: familyProvider.isBusy
+                      ? null
+                      : () => familyProvider.signInWithGoogle(),
+                )
+              else ...<Widget>[
+                ListTile(
+                  leading: _SettingIcon(
+                    icon: Icons.cloud_done_rounded,
+                    color: const Color(0xFF16A34A),
+                  ),
+                  title: Text(
+                    familyProvider.currentUser!.displayName,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    familyProvider.currentUser!.email,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textDirection: TextDirection.ltr,
+                  ),
+                ),
+                const Divider(indent: 68),
+                ListTile(
+                  key: const Key('cloud_backup_upload_tile'),
+                  leading: _SettingIcon(
+                    icon: Icons.cloud_upload_rounded,
+                    color: colors.primary,
+                  ),
+                  title: const Text(
+                    'رفع نسخة احتياطية إلى جوجل الآن',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text('حفظ الأقسام والمصروفات والرواتب والإعدادات'),
+                  onTap: familyProvider.isBusy
+                      ? null
+                      : () => _uploadCloudBackup(context),
+                ),
+                const Divider(indent: 68),
+                ListTile(
+                  key: const Key('cloud_backup_list_tile'),
+                  shape: const RoundedRectangleBorder(
+                    borderRadius:
+                        BorderRadius.vertical(bottom: Radius.circular(16)),
+                  ),
+                  leading: _SettingIcon(
+                    icon: Icons.cloud_download_rounded,
+                    color: const Color(0xFF2563EB),
+                  ),
+                  title: const Text(
+                    'استعادة نسخة احتياطية من جوجل',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text('عرض واسترجاع النسخ المحفوظة على حسابك'),
+                  trailing: const Icon(Icons.chevron_left_rounded),
+                  onTap: familyProvider.isBusy
+                      ? null
+                      : () => _openCloudBackupsSheet(context),
+                ),
+              ],
             ],
           ),
         ),
@@ -815,6 +1041,194 @@ class _SettingIcon extends StatelessWidget {
         borderRadius: BorderRadius.circular(11),
       ),
       child: Icon(icon, color: color, size: 20),
+    );
+  }
+}
+
+class _ImportJsonDialog extends StatefulWidget {
+  const _ImportJsonDialog();
+
+  @override
+  State<_ImportJsonDialog> createState() => _ImportJsonDialogState();
+}
+
+class _ImportJsonDialogState extends State<_ImportJsonDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('استعادة نسخة احتياطية'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            'الصق نص النسخة الاحتياطية (JSON). سيتم استبدال البيانات الحالية بالبيانات المستعادة.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            maxLines: 6,
+            textDirection: TextDirection.ltr,
+            decoration: const InputDecoration(
+              hintText: '{ "categories": [...], "expenses": [...] }',
+            ),
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: const Text('استعادة'),
+        ),
+      ],
+    );
+  }
+}
+
+class _CloudBackupsSheet extends StatelessWidget {
+  const _CloudBackupsSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    final familyProvider = context.watch<FamilyProvider>();
+    final backups = familyProvider.cloudBackups;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              'النسخ الاحتياطية على جوجل',
+              style: theme.textTheme.titleLarge,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'اختر أي نسخة محفوظة لاستعادة الأقسام والمصروفات والرواتب والإعدادات.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 14),
+            if (backups.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Text(
+                  'لا توجد نسخ احتياطية محفوظة على حسابك بعد.',
+                  textAlign: TextAlign.center,
+                ),
+              )
+            else
+              ...backups.map((snap) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Card(
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: colors.primary.withValues(alpha: 0.14),
+                        child: Icon(Icons.cloud_done_rounded,
+                            color: colors.primary),
+                      ),
+                      title: Text(
+                        snap.label,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        '${snap.categoriesCount} قسم · ${snap.expensesCount} مصروف · ${snap.incomesCount} دخل\n${DatePeriodCalculator.formatShortDate(snap.createdAt)} ${DatePeriodCalculator.formatTime(snap.createdAt)}',
+                      ),
+                      isThreeLine: true,
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          FilledButton.tonal(
+                            key: Key('restore_cloud_backup_${snap.id}'),
+                            onPressed: () async {
+                              final confirmed = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('استعادة النسخة'),
+                                  content: const Text(
+                                    'سيتم استبدال البيانات المحلية الحالية بهذه النسخة السحابية. هل تريد المتابعة؟',
+                                  ),
+                                  actions: <Widget>[
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.of(ctx).pop(false),
+                                      child: const Text('إلغاء'),
+                                    ),
+                                    FilledButton(
+                                      key: const Key(
+                                        'confirm_restore_cloud_backup',
+                                      ),
+                                      onPressed: () =>
+                                          Navigator.of(ctx).pop(true),
+                                      child: const Text('استعادة'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (confirmed != true || !context.mounted) return;
+                              final incomesProvider =
+                                  context.read<IncomesProvider>();
+                              final settingsProvider =
+                                  context.read<SettingsProvider>();
+                              final result = await context
+                                  .read<ExpensesProvider>()
+                                  .importBackupJson(
+                                    snap.payloadJson,
+                                    onRestoreIncomes:
+                                        incomesProvider.restoreAll,
+                                    onRestoreSettings:
+                                        settingsProvider.applyBackupSettings,
+                                  );
+                              if (!context.mounted) return;
+                              Navigator.of(context).pop();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'تمت استعادة النسخة السحابية بنجاح (${result.categoriesCount} قسم، ${result.expensesCount} مصروف، ${result.incomesCount} دخل)',
+                                  ),
+                                ),
+                              );
+                            },
+                            child: const Text('استعادة'),
+                          ),
+                          IconButton(
+                            tooltip: 'حذف النسخة',
+                            icon: Icon(
+                              Icons.delete_outline_rounded,
+                              color: colors.error,
+                              size: 20,
+                            ),
+                            onPressed: () =>
+                                familyProvider.deleteCloudBackup(snap.id),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -4,31 +4,51 @@ import 'package:masarify/app.dart';
 import 'package:masarify/core/update/app_update_service.dart';
 import 'package:masarify/core/update/update_models.dart';
 import 'package:masarify/core/update/update_platform_bridge.dart';
+import 'package:masarify/data/cloud/cloud_backend_service.dart';
 import 'package:masarify/data/models/app_settings.dart';
+import 'package:masarify/data/models/expense_model.dart';
+import 'package:masarify/data/models/family_models.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
+import 'package:masarify/data/repositories/family_member_repository.dart';
+import 'package:masarify/data/repositories/income_repository.dart';
 import 'package:masarify/data/repositories/settings_repository.dart';
+import 'package:masarify/presentation/screens/member_detail_screen.dart';
 import 'package:masarify/presentation/screens/settings_screen.dart';
 
-Widget _buildTestApp({DateTime? fixedNow}) {
+Widget _buildTestApp({
+  DateTime? fixedNow,
+  InMemoryExpenseRepository? expenseRepoOverride,
+  InMemoryCategoryRepository? categoryRepoOverride,
+  InMemoryIncomeRepository? incomeRepoOverride,
+  InMemoryFamilyMemberRepository? familyMemberRepoOverride,
+  InMemoryCloudBackendService? cloudServiceOverride,
+  AppUpdateService? updateService,
+}) {
   final settingsRepo = InMemorySettingsRepository(
     initial: const AppSettings(
       autoCheckUpdates: false,
       updateManifestUrl: '',
     ),
   );
-  final expenseRepo = InMemoryExpenseRepository();
-  final categoryRepo = InMemoryCategoryRepository(
-    expenseCounter: expenseRepo.countForCategory,
-    onReassignExpenses: expenseRepo.reassignCategory,
-  );
-  expenseRepo.categoriesProvider = () => <dynamic>[].cast();
+  final expenseRepo = expenseRepoOverride ?? InMemoryExpenseRepository();
+  final categoryRepo = categoryRepoOverride ??
+      InMemoryCategoryRepository(
+        expenseCounter: expenseRepo.countForCategory,
+        onReassignExpenses: expenseRepo.reassignCategory,
+      );
+  expenseRepo.categoriesProvider = () => categoryRepo.currentItems;
   expenseRepo.onRestoreCategories = categoryRepo.replaceAll;
 
   return MasarifyApp(
     settingsRepository: settingsRepo,
     categoryRepository: categoryRepo,
     expenseRepository: expenseRepo,
+    incomeRepository: incomeRepoOverride ?? InMemoryIncomeRepository(),
+    familyMemberRepository:
+        familyMemberRepoOverride ?? InMemoryFamilyMemberRepository(),
+    cloudService: cloudServiceOverride ?? InMemoryCloudBackendService(),
+    updateService: updateService,
     clock: () => fixedNow ?? DateTime.now(),
   );
 }
@@ -181,25 +201,10 @@ void main() {
       );
       final fakeService = _FakeAppUpdateService(bridge: fakeBridge);
 
-      final settingsRepo = InMemorySettingsRepository(
-        initial: const AppSettings(
-          autoCheckUpdates: false,
-          updateManifestUrl: '',
-        ),
-      );
-      final expenseRepo = InMemoryExpenseRepository();
-      final categoryRepo = InMemoryCategoryRepository(
-        expenseCounter: expenseRepo.countForCategory,
-        onReassignExpenses: expenseRepo.reassignCategory,
-      );
-
       await tester.pumpWidget(
-        MasarifyApp(
-          settingsRepository: settingsRepo,
-          categoryRepository: categoryRepo,
-          expenseRepository: expenseRepo,
+        _buildTestApp(
           updateService: fakeService,
-          clock: () => DateTime(2026, 12, 26, 15, 0),
+          fixedNow: DateTime(2026, 12, 26, 15, 0),
         ),
       );
       await tester.pumpAndSettle();
@@ -244,6 +249,362 @@ void main() {
         find.byKey(const Key('start_update_download_button')),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'font scaling increases/decreases and all tabs render cleanly at 1.30x without overflow',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('الإعدادات'));
+      await tester.pumpAndSettle();
+
+      final settingsScrollable = find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('font_scale_increase')),
+        200,
+        scrollable: settingsScrollable.first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<Text>(find.byKey(const Key('font_scale_value_text'))).data,
+        '100%',
+      );
+
+      await tester.tap(find.byKey(const Key('font_scale_increase')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('font_scale_value_text'))).data,
+        '105%',
+      );
+
+      await tester.tap(find.byKey(const Key('font_scale_decrease')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('font_scale_value_text'))).data,
+        '100%',
+      );
+
+      await tester.ensureVisible(find.text('كبير جداً'));
+      await tester.tap(find.text('كبير جداً'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('font_scale_value_text'))).data,
+        '130%',
+      );
+      expect(tester.takeException(), isNull);
+
+      for (final tabLabel in <String>[
+        'المصروفات',
+        'التقارير',
+        'الأسرة',
+        'الأقسام',
+        'الإعدادات',
+      ]) {
+        await tester.tap(find.text(tabLabel).last);
+        await tester.pumpAndSettle();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Unexpected overflow/exception on tab $tabLabel at 1.30x font scale',
+        );
+      }
+    },
+  );
+
+  testWidgets(
+    'categories can be reordered with up/down arrow buttons',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final expenseRepo = InMemoryExpenseRepository();
+      final categoryRepo = InMemoryCategoryRepository(
+        expenseCounter: expenseRepo.countForCategory,
+        onReassignExpenses: expenseRepo.reassignCategory,
+      );
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          expenseRepoOverride: expenseRepo,
+          categoryRepoOverride: categoryRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('الأقسام'));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getTopLeft(find.text('مواصلات')).dy,
+        lessThan(tester.getTopLeft(find.text('أكل')).dy),
+      );
+
+      await tester.tap(find.byKey(const Key('cat_down_مواصلات')));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getTopLeft(find.text('أكل')).dy,
+        lessThan(tester.getTopLeft(find.text('مواصلات')).dy),
+      );
+      final afterDown = await categoryRepo.getAll();
+      expect(afterDown[0].name, 'أكل');
+      expect(afterDown[1].name, 'مواصلات');
+
+      await tester.tap(find.byKey(const Key('cat_up_مواصلات')));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getTopLeft(find.text('مواصلات')).dy,
+        lessThan(tester.getTopLeft(find.text('أكل')).dy),
+      );
+      final afterUp = await categoryRepo.getAll();
+      expect(afterUp[0].name, 'مواصلات');
+      expect(afterUp[1].name, 'أكل');
+    },
+  );
+
+  testWidgets(
+    'income ledger adds salary and bonus, showing total balance and days pace on Home and Reports',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final expenseRepo = InMemoryExpenseRepository();
+      final now = DateTime.now();
+      await expenseRepo.insert(
+        ExpenseModel(
+          amount: 1200,
+          categoryId: 2,
+          title: 'مشتريات البيت',
+          date: now,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      await tester.pumpWidget(_buildTestApp(expenseRepoOverride: expenseRepo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('open_income_ledger_button')));
+      await tester.pumpAndSettle();
+
+      // Add Salary = 5000
+      await tester.tap(find.byKey(const Key('income_type_salary')));
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const Key('income_amount_field')),
+        '5000',
+      );
+      await tester.tap(find.byKey(const Key('add_income_button')));
+      await tester.pumpAndSettle();
+
+      // Add Bonus = 1000
+      await tester.tap(find.byKey(const Key('income_type_bonus')));
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const Key('income_amount_field')),
+        '1000',
+      );
+      await tester.tap(find.byKey(const Key('add_income_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('6,000 ج.م'), findsWidgets);
+
+      // Dismiss bottom sheet by tapping the barrier above it.
+      await tester.tapAt(const Offset(200, 24));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('6,000 ج.م'), findsWidgets);
+      expect(find.textContaining('4,800 ج.م'), findsWidgets);
+      expect(find.textContaining('صُرف'), findsOneWidget);
+
+      // Check Reports card.
+      await tester.tap(find.text('التقارير'));
+      await tester.pumpAndSettle();
+      expect(find.text('ملخص الرصيد ونسبة الصرف على الأيام'), findsOneWidget);
+      expect(find.textContaining('6,000 ج.م'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'family tab: father creates join code, adds local member, and sees live synced wife expense',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final cloud = InMemoryCloudBackendService();
+      await tester.pumpWidget(_buildTestApp(cloudServiceOverride: cloud));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('الأسرة'));
+      await tester.pumpAndSettle();
+
+      // Create family group as Father (auto signs in via InMemoryCloudBackendService).
+      await tester.tap(find.byKey(const Key('create_family_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('حفظ'));
+      await tester.pumpAndSettle();
+
+      final joinCodeWidget =
+          tester.widget<Text>(find.byKey(const Key('family_join_code_text')));
+      final joinCode = joinCodeWidget.data!;
+      expect(joinCode.length, 8);
+      final fatherUser = cloud.currentUser!;
+
+      // Add a local member and open their detail screen.
+      await tester.tap(find.byKey(const Key('add_local_member_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('local_member_name_field')),
+        'عمر',
+      );
+      await tester.tap(find.byKey(const Key('save_local_member_button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('member_card_عمر')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('member_card_عمر')));
+      await tester.pumpAndSettle();
+      expect(find.byType(MemberDetailScreen), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      // Simulate Wife joining using the generated join code and logging an expense.
+      const wifeUser = CloudUser(
+        uid: 'wife-uid',
+        email: 'wife@example.com',
+        displayName: 'سارة',
+      );
+      cloud.setActiveUser(wifeUser);
+      await tester.pumpAndSettle();
+
+      final joined = await cloud.joinFamilyByCode(
+        code: joinCode,
+        memberName: 'سارة',
+        role: FamilyRole.wife,
+      );
+      final now = DateTime.now();
+      await cloud.pushFamilyExpense(
+        FamilyExpenseEntry(
+          id: 'wife_exp_1',
+          familyId: joined.id,
+          memberUid: wifeUser.uid,
+          memberName: 'سارة',
+          memberRole: FamilyRole.wife.key,
+          amount: 180,
+          categoryName: 'أكل',
+          categoryIconKey: 'food',
+          categoryColorValue: 0xFFEA580C,
+          title: 'سوبر ماركت',
+          date: now,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      // Switch back to Father; authStateChanges refreshes family and live streams.
+      cloud.setActiveUser(fatherUser);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('member_card_سارة')), findsOneWidget);
+      expect(find.textContaining('180 ج.م'), findsWidgets);
+
+      await tester.tap(find.byKey(const Key('member_card_سارة')));
+      await tester.pumpAndSettle();
+      expect(find.text('سوبر ماركت'), findsOneWidget);
+      expect(find.text('أكل (1)'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'settings Google Cloud backup uploads snapshot and restores deleted expense',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final cloud = InMemoryCloudBackendService();
+      final expenseRepo = InMemoryExpenseRepository();
+      final now = DateTime.now();
+      final seeded = await expenseRepo.insert(
+        ExpenseModel(
+          amount: 320,
+          categoryId: 4,
+          title: 'فاتورة كهرباء',
+          date: now,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          cloudServiceOverride: cloud,
+          expenseRepoOverride: expenseRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('فاتورة كهرباء'), findsOneWidget);
+
+      await tester.tap(find.text('الإعدادات'));
+      await tester.pumpAndSettle();
+
+      final settingsScrollable = find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('cloud_backup_signin_tile')),
+        200,
+        scrollable: settingsScrollable.first,
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('cloud_backup_signin_tile')));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('cloud_backup_upload_tile')),
+        200,
+        scrollable: settingsScrollable.first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('cloud_backup_upload_tile')));
+      await tester.pumpAndSettle();
+
+      final backups = await cloud.listBackups();
+      expect(backups.length, 1);
+
+      // Delete the local expense before restoring from Google Cloud backup.
+      await expenseRepo.delete(seeded.id!);
+
+      await tester.ensureVisible(
+        find.byKey(const Key('cloud_backup_list_tile')),
+      );
+      await tester.tap(find.byKey(const Key('cloud_backup_list_tile')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(Key('restore_cloud_backup_${backups.first.id}')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirm_restore_cloud_backup')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('المصروفات'));
+      await tester.pumpAndSettle();
+      expect(find.text('فاتورة كهرباء'), findsOneWidget);
+      expect(find.text('320 ج.م'), findsWidgets);
     },
   );
 }

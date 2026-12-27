@@ -5,6 +5,7 @@ import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/data/models/category_model.dart';
 import 'package:masarify/data/models/expense_filter.dart';
 import 'package:masarify/data/models/expense_model.dart';
+import 'package:masarify/data/models/income_model.dart';
 import 'package:masarify/data/models/period_range.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
 
@@ -478,23 +479,56 @@ class ExpensesProvider extends ChangeNotifier {
     onExpensesChanged?.call();
   }
 
-  /// Exports all categories and expenses as a formatted JSON backup string.
-  Future<String> exportBackupJson() async {
+  /// Builds a full backup v2 payload including optional incomes and settings.
+  Future<({
+    String json,
+    int categoriesCount,
+    int expensesCount,
+    int incomesCount,
+  })> exportBackupBundle({
+    List<IncomeModel> incomes = const <IncomeModel>[],
+    Map<String, dynamic>? settingsJson,
+  }) async {
     final data = await _repository.getAllForBackup();
     final payload = <String, dynamic>{
       'app': 'masarify',
-      'version': 1,
+      'version': 2,
       'exportedAt': _clock().toIso8601String(),
       'categories': data.categories.map((c) => c.toJson()).toList(),
       'expenses': data.expenses.map((e) => e.toJson()).toList(),
+      'incomes': incomes.map((i) => i.toJson()).toList(),
+      'settings': ?settingsJson,
     };
-    return const JsonEncoder.withIndent('  ').convert(payload);
+    return (
+      json: const JsonEncoder.withIndent('  ').convert(payload),
+      categoriesCount: data.categories.length,
+      expensesCount: data.expenses.length,
+      incomesCount: incomes.length,
+    );
   }
 
-  /// Validates and restores categories + expenses from a JSON backup string.
-  Future<({int categoriesCount, int expensesCount})> importBackupJson(
-    String rawJson,
-  ) async {
+  /// Exports all categories and expenses (and optional incomes/settings) as JSON.
+  Future<String> exportBackupJson({
+    List<IncomeModel> incomes = const <IncomeModel>[],
+    Map<String, dynamic>? settingsJson,
+  }) async {
+    final bundle = await exportBackupBundle(
+      incomes: incomes,
+      settingsJson: settingsJson,
+    );
+    return bundle.json;
+  }
+
+  /// Validates and restores a v1 or v2 JSON backup.
+  Future<({
+    int categoriesCount,
+    int expensesCount,
+    int incomesCount,
+  })> importBackupJson(
+    String rawJson, {
+    Future<void> Function(List<IncomeModel> incomes)? onRestoreIncomes,
+    Future<void> Function(Map<String, dynamic> settingsJson)? onRestoreSettings,
+  }) async {
     final decoded = jsonDecode(rawJson);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('صيغة النسخة الاحتياطية غير صالحة');
@@ -519,12 +553,31 @@ class ExpensesProvider extends ChangeNotifier {
         .where((e) => validCategoryIds.contains(e.categoryId))
         .toList();
 
+    final rawIncomes = decoded['incomes'];
+    final incomes = rawIncomes is List
+        ? rawIncomes
+            .whereType<Map<String, dynamic>>()
+            .map(IncomeModel.fromJson)
+            .toList()
+        : <IncomeModel>[];
+
     await _repository.restoreFromBackup(categories, expenses);
+    if (onRestoreIncomes != null && rawIncomes is List) {
+      await onRestoreIncomes(incomes);
+    }
+    final rawSettings = decoded['settings'];
+    if (onRestoreSettings != null && rawSettings is Map<String, dynamic>) {
+      await onRestoreSettings(rawSettings);
+    }
     if (onBackupRestored != null) {
       await onBackupRestored!();
     }
     await loadExpenses();
     onExpensesChanged?.call();
-    return (categoriesCount: categories.length, expensesCount: expenses.length);
+    return (
+      categoriesCount: categories.length,
+      expensesCount: expenses.length,
+      incomesCount: incomes.length,
+    );
   }
 }

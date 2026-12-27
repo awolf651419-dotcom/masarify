@@ -4,8 +4,8 @@ import 'package:sqflite/sqflite.dart';
 
 /// Centralized SQLite database manager for Masarify.
 ///
-/// Future schema changes should increment [schemaVersion] and add migration
-/// steps inside [_onUpgrade] so existing user data is preserved safely.
+/// Schema v2 adds `incomes`, `family_members`, and optional family/sync columns
+/// on `expenses` while migrating existing v1 databases seamlessly.
 class AppDatabase {
   AppDatabase({
     this._factory,
@@ -13,10 +13,12 @@ class AppDatabase {
   });
 
   static const String databaseName = 'masarify.db';
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 2;
 
   static const String categoriesTable = 'categories';
   static const String expensesTable = 'expenses';
+  static const String incomesTable = 'incomes';
+  static const String familyMembersTable = 'family_members';
 
   final DatabaseFactory? _factory;
   final String? _pathOverride;
@@ -69,7 +71,12 @@ class AppDatabase {
         calculation_expression TEXT,
         date INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL,
+        member_uid TEXT,
+        member_name TEXT,
+        member_role TEXT,
+        family_id TEXT,
+        remote_id TEXT
       )
     ''');
 
@@ -79,6 +86,8 @@ class AppDatabase {
     await db.execute(
       'CREATE INDEX idx_expenses_category ON $expensesTable(category_id)',
     );
+
+    await _createIncomesAndFamilyTables(db);
 
     final batch = db.batch();
     for (var i = 0; i < CategoryPresets.defaultCategories.length; i++) {
@@ -96,11 +105,61 @@ class AppDatabase {
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    // Migration hook for future schema versions.
-    // Example:
-    // if (oldVersion < 2) {
-    //   await db.execute('ALTER TABLE $expensesTable ADD COLUMN payment_method TEXT');
-    // }
+    if (oldVersion < 2) {
+      await _addColumnIfMissing(db, expensesTable, 'member_uid', 'TEXT');
+      await _addColumnIfMissing(db, expensesTable, 'member_name', 'TEXT');
+      await _addColumnIfMissing(db, expensesTable, 'member_role', 'TEXT');
+      await _addColumnIfMissing(db, expensesTable, 'family_id', 'TEXT');
+      await _addColumnIfMissing(db, expensesTable, 'remote_id', 'TEXT');
+      await _createIncomesAndFamilyTables(db);
+    }
+  }
+
+  Future<void> _createIncomesAndFamilyTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $incomesTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        amount REAL NOT NULL,
+        type_key TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        note TEXT,
+        date INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        member_uid TEXT,
+        member_name TEXT,
+        family_id TEXT,
+        remote_id TEXT
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_incomes_date ON $incomesTable(date)',
+    );
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $familyMembersTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        remote_uid TEXT,
+        name TEXT NOT NULL,
+        role_key TEXT NOT NULL,
+        monthly_allowance REAL NOT NULL DEFAULT 0,
+        is_linked INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      )
+    ''');
+  }
+
+  Future<void> _addColumnIfMissing(
+    Database db,
+    String table,
+    String column,
+    String sqlType,
+  ) async {
+    final info = await db.rawQuery('PRAGMA table_info($table)');
+    final exists = info.any((row) => row['name'] == column);
+    if (!exists) {
+      await db.execute('ALTER TABLE $table ADD COLUMN $column $sqlType');
+    }
   }
 
   Future<void> close() async {

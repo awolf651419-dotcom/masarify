@@ -17,6 +17,10 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
   static const String _currencySymbolKey = 'masarify_currency_symbol';
   static const String _updateManifestUrlKey = 'masarify_update_manifest_url';
   static const String _autoCheckUpdatesKey = 'masarify_auto_check_updates';
+  static const String _fontScaleKey = 'masarify_font_scale';
+  static const String _familyRoleKey = 'masarify_family_role';
+  static const String _userDisplayNameKey = 'masarify_user_display_name';
+  static const String _activeFamilyIdKey = 'masarify_active_family_id';
 
   @override
   Future<AppSettings> load() async {
@@ -32,6 +36,10 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     final updateManifestUrl =
         prefs.getString(_updateManifestUrlKey) ?? kDefaultUpdateManifestUrl;
     final autoCheckUpdates = prefs.getBool(_autoCheckUpdatesKey) ?? true;
+    final fontScale = (prefs.getDouble(_fontScaleKey) ?? 1.0).clamp(0.85, 1.35);
+    final familyRole = prefs.getString(_familyRoleKey) ?? 'father';
+    final userDisplayName = prefs.getString(_userDisplayNameKey) ?? '';
+    final activeFamilyId = prefs.getString(_activeFamilyIdKey) ?? '';
 
     return AppSettings(
       themeMode: themeMode,
@@ -40,6 +48,10 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
       currencySymbol: currencySymbol,
       updateManifestUrl: updateManifestUrl,
       autoCheckUpdates: autoCheckUpdates,
+      fontScale: fontScale,
+      familyRole: familyRole,
+      userDisplayName: userDisplayName,
+      activeFamilyId: activeFamilyId,
     );
   }
 
@@ -52,6 +64,10 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     await prefs.setString(_currencySymbolKey, settings.currencySymbol);
     await prefs.setString(_updateManifestUrlKey, settings.updateManifestUrl);
     await prefs.setBool(_autoCheckUpdatesKey, settings.autoCheckUpdates);
+    await prefs.setDouble(_fontScaleKey, settings.fontScale.clamp(0.85, 1.35));
+    await prefs.setString(_familyRoleKey, settings.familyRole);
+    await prefs.setString(_userDisplayNameKey, settings.userDisplayName);
+    await prefs.setString(_activeFamilyIdKey, settings.activeFamilyId);
   }
 }
 

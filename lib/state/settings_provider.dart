@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:masarify/data/models/app_settings.dart';
+import 'package:masarify/data/models/family_models.dart';
 import 'package:masarify/data/repositories/settings_repository.dart';
 
-/// Holds and persists user preferences (theme, month start day, week start,
-/// and currency symbol).
+/// Holds and persists user preferences (theme, font scale, month/week start,
+/// currency, OTA settings, and family role/display name).
 class SettingsProvider extends ChangeNotifier {
   SettingsProvider(this._repository);
 
@@ -20,6 +21,10 @@ class SettingsProvider extends ChangeNotifier {
   String get currencySymbol => _settings.currencySymbol;
   String get updateManifestUrl => _settings.updateManifestUrl;
   bool get autoCheckUpdates => _settings.autoCheckUpdates;
+  double get fontScale => _settings.fontScale;
+  FamilyRole get familyRole => FamilyRole.fromKey(_settings.familyRole);
+  String get userDisplayName => _settings.userDisplayName;
+  String get activeFamilyId => _settings.activeFamilyId;
 
   Future<void> load() async {
     _settings = await _repository.load();
@@ -75,6 +80,50 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> setAutoCheckUpdates(bool enabled) async {
     if (_settings.autoCheckUpdates == enabled) return;
     _settings = _settings.copyWith(autoCheckUpdates: enabled);
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
+  Future<void> setFontScale(double scale) async {
+    final clamped = double.parse(scale.clamp(0.85, 1.35).toStringAsFixed(2));
+    if ((_settings.fontScale - clamped).abs() < 0.001) return;
+    _settings = _settings.copyWith(fontScale: clamped);
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
+  Future<void> setFamilyRole(FamilyRole role) async {
+    if (_settings.familyRole == role.key) return;
+    _settings = _settings.copyWith(familyRole: role.key);
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
+  Future<void> setUserDisplayName(String name) async {
+    final trimmed = name.trim();
+    if (_settings.userDisplayName == trimmed) return;
+    _settings = _settings.copyWith(userDisplayName: trimmed);
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
+  Future<void> setActiveFamilyId(String familyId) async {
+    if (_settings.activeFamilyId == familyId) return;
+    _settings = _settings.copyWith(activeFamilyId: familyId);
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
+  Future<void> applyBackupSettings(Map<String, dynamic> json) async {
+    final next = _settings.copyWith(
+      monthStartDay: (json['monthStartDay'] as num?)?.toInt(),
+      weekStartDay: (json['weekStartDay'] as num?)?.toInt(),
+      currencySymbol: json['currencySymbol'] as String?,
+      fontScale: (json['fontScale'] as num?)?.toDouble(),
+      familyRole: json['familyRole'] as String?,
+      userDisplayName: json['userDisplayName'] as String?,
+    );
+    _settings = next;
     notifyListeners();
     await _repository.save(_settings);
   }

@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:masarify/data/models/category_model.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
 
-/// Manages active and archived expense categories.
+/// Manages active and archived expense categories, counts, and display order.
 class CategoriesProvider extends ChangeNotifier {
   CategoriesProvider(this._repository);
 
@@ -29,7 +29,6 @@ class CategoriesProvider extends ChangeNotifier {
 
   int expenseCountFor(int id) => _expenseCounts[id] ?? 0;
 
-  /// Returns the default fallback category ("أخرى") if present.
   CategoryModel? get fallbackOtherCategory {
     final active = activeCategories;
     for (final c in active) {
@@ -98,6 +97,55 @@ class CategoriesProvider extends ChangeNotifier {
 
   Future<void> updateCategory(CategoryModel category) async {
     await _repository.update(category);
+    await _reloadInternal();
+    notifyListeners();
+  }
+
+  /// Drag-and-drop reorder of active categories persisted atomically to SQLite.
+  Future<void> reorderCategories(int oldIndex, int newIndex) async {
+    final active = activeCategories.toList();
+    if (oldIndex < 0 || oldIndex >= active.length) return;
+    if (newIndex < 0 || newIndex >= active.length || oldIndex == newIndex) {
+      return;
+    }
+
+    final moved = active.removeAt(oldIndex);
+    active.insert(newIndex, moved);
+    await _persistActiveOrder(active);
+  }
+
+  /// Moves category [id] one position up or down inside the active list.
+  Future<void> moveCategory(int id, {required bool moveUp}) async {
+    final active = activeCategories.toList();
+    final idx = active.indexWhere((c) => c.id == id);
+    if (idx == -1) return;
+    final target = moveUp ? idx - 1 : idx + 1;
+    if (target < 0 || target >= active.length) return;
+    final item = active.removeAt(idx);
+    active.insert(target, item);
+    await _persistActiveOrder(active);
+  }
+
+  Future<void> _persistActiveOrder(List<CategoryModel> orderedActive) async {
+    final orderedIds = orderedActive
+        .map((c) => c.id)
+        .whereType<int>()
+        .toList(growable: false);
+
+    // Optimistic local update for snappy drag animation.
+    final archived = archivedCategories;
+    _allCategories = <CategoryModel>[
+      for (var i = 0; i < orderedActive.length; i++)
+        orderedActive[i].copyWith(sortOrder: i),
+      ...archived,
+    ];
+    _byId = <int, CategoryModel>{
+      for (final c in _allCategories)
+        if (c.id != null) c.id!: c,
+    };
+    notifyListeners();
+
+    await _repository.reorder(orderedIds);
     await _reloadInternal();
     notifyListeners();
   }

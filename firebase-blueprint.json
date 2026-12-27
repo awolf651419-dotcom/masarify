@@ -1,0 +1,129 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Masarify user profile without sensitive PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["father", "wife", "child"] },
+        "activeFamilyId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "activeFamilyId", "updatedAt"]
+    },
+    "BackupSnapshot": {
+      "title": "BackupSnapshot",
+      "description": "Private full JSON backup snapshot saved by the owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 120 },
+        "version": { "type": "integer" },
+        "categoriesCount": { "type": "integer" },
+        "expensesCount": { "type": "integer" },
+        "incomesCount": { "type": "integer" },
+        "payloadJson": { "type": "string", "maxLength": 900000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "label", "version", "categoriesCount", "expensesCount", "incomesCount", "payloadJson", "createdAt"]
+    },
+    "FamilyGroup": {
+      "title": "FamilyGroup",
+      "description": "Family expense group owned by the Father and linked by joinCode.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 100 },
+        "familyName": { "type": "string", "maxLength": 100 },
+        "joinCode": { "type": "string", "maxLength": 8, "pattern": "^[A-Z0-9]{8}$" },
+        "memberIds": { "type": "array", "maxItems": 20 },
+        "memberNames": { "type": "object" },
+        "memberRoles": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerName", "familyName", "joinCode", "memberIds", "memberNames", "memberRoles", "createdAt", "updatedAt"]
+    },
+    "FamilyCode": {
+      "title": "FamilyCode",
+      "description": "Lookup document mapping an 8-character join code to a familyId.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "ownerId", "active", "createdAt"]
+    },
+    "FamilyExpense": {
+      "title": "FamilyExpense",
+      "description": "Expense recorded by a family member and visible to the Father.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string", "maxLength": 128 },
+        "memberUid": { "type": "string", "maxLength": 128 },
+        "memberName": { "type": "string", "maxLength": 100 },
+        "memberRole": { "type": "string", "enum": ["father", "wife", "child"] },
+        "amount": { "type": "number" },
+        "categoryName": { "type": "string", "maxLength": 80 },
+        "categoryIconKey": { "type": "string", "maxLength": 40 },
+        "categoryColorValue": { "type": "integer" },
+        "title": { "type": "string", "maxLength": 200 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "calculationExpression": { "type": "string", "maxLength": 200 },
+        "date": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "memberUid", "memberName", "memberRole", "amount", "categoryName", "categoryIconKey", "categoryColorValue", "title", "note", "calculationExpression", "date", "createdAt", "updatedAt"]
+    },
+    "FamilyIncome": {
+      "title": "FamilyIncome",
+      "description": "Allowance, bonus, incentive, or advance assigned by the Father to a member.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string", "maxLength": 128 },
+        "targetMemberUid": { "type": "string", "maxLength": 128 },
+        "targetMemberName": { "type": "string", "maxLength": 100 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "typeKey": { "type": "string", "enum": ["salary", "allowance", "bonus", "incentive", "advance", "extra", "other"] },
+        "amount": { "type": "number" },
+        "title": { "type": "string", "maxLength": 200 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "date": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "targetMemberUid", "targetMemberName", "createdByUid", "typeKey", "amount", "title", "note", "date", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Private user profile and active family link."
+    },
+    "/user_backups/{userId}/snapshots/{snapshotId}": {
+      "schema": "BackupSnapshot",
+      "description": "Owner-only private cloud backup snapshots."
+    },
+    "/families/{familyId}": {
+      "schema": "FamilyGroup",
+      "description": "Family expense group owned by the Father."
+    },
+    "/family_codes/{code}": {
+      "schema": "FamilyCode",
+      "description": "Single-document lookup code for joining a family."
+    },
+    "/families/{familyId}/expenses/{expenseId}": {
+      "schema": "FamilyExpense",
+      "description": "Real-time expenses shared with the Father."
+    },
+    "/families/{familyId}/incomes/{incomeId}": {
+      "schema": "FamilyIncome",
+      "description": "Real-time allowances, bonuses, incentives, and advances assigned by the Father."
+    }
+  }
+}

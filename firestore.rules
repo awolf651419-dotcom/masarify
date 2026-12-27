@@ -1,0 +1,326 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection /users/{userId}: uid (string, immutable, == userId), displayName (string <= 100),
+//   role (string in ['father','wife','child']), activeFamilyId (string <= 128), updatedAt (timestamp).
+// - Subcollection /user_backups/{userId}/snapshots/{snapshotId}: uid (string, immutable, == userId),
+//   label (string <= 120), version (int 1..10), categoriesCount/expensesCount/incomesCount (int >= 0),
+//   payloadJson (string <= 900000), createdAt (timestamp, immutable).
+// - Collection /families/{familyId}: ownerId (string, immutable), ownerName (string <= 100),
+//   familyName (string <= 100), joinCode (string, 8 uppercase alphanumeric, immutable),
+//   memberIds (list <= 20, unique UIDs), memberNames (map <= 20), memberRoles (map <= 20),
+//   createdAt (timestamp, immutable), updatedAt (timestamp).
+// - Collection /family_codes/{code}: familyId (string <= 128, immutable),
+//   ownerId (string, immutable), active (bool), createdAt (timestamp, immutable).
+// - Subcollection /families/{familyId}/expenses/{expenseId}: familyId (immutable), memberUid (immutable),
+//   memberName (string <= 100), memberRole (in ['father','wife','child']), amount (number > 0 && <= 10000000),
+//   categoryName (<= 80), categoryIconKey (<= 40), categoryColorValue (int),
+//   title (<= 200), note (<= 1000), calculationExpression (<= 200),
+//   date (timestamp), createdAt (timestamp, immutable), updatedAt (timestamp).
+// - Subcollection /families/{familyId}/incomes/{incomeId}: familyId (immutable),
+//   targetMemberUid (string <= 128), targetMemberName (string <= 100),
+//   createdByUid (string, immutable), typeKey (in ['salary','allowance','bonus','incentive','advance','extra','other']),
+//   amount (number > 0 && <= 10000000), title (<= 200), note (<= 1000),
+//   date (timestamp), createdAt (timestamp, immutable), updatedAt (timestamp).
+//
+// Access Matrix:
+// - /users/{userId}: get/create/update/delete -> owner only (list denied).
+// - /user_backups/{userId}/snapshots/{snapshotId}: get/list/create/update/delete -> owner only.
+// - /family_codes/{code}: get -> any signed-in user (lookup by exact 8-char code); list -> denied;
+//   create -> family owner (verified via existsAfter/getAfter for atomic batch); update/delete -> owner only.
+// - /families/{familyId}: get/list -> owner or listed member; create -> caller is ownerId & sole member;
+//   update -> owner (full valid update keeping immutable fields) OR joining non-member (adds only own UID
+//   with role in ['wife','child']) OR leaving member (removes only own UID); delete -> owner only.
+// - /families/{familyId}/expenses/{expenseId}: get/list -> family owner OR expense author;
+//   create -> family member as own memberUid; update -> expense author keeping immutable FKs;
+//   delete -> family owner OR expense author.
+// - /families/{familyId}/incomes/{incomeId}: get/list -> family owner OR targetMemberUid;
+//   create/update/delete -> family owner only.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidRole(role) {
+      return role is string && (role == 'father' || role == 'wife' || role == 'child');
+    }
+
+    function isValidIncomeType(typeKey) {
+      return typeKey is string
+        && (typeKey == 'salary'
+          || typeKey == 'allowance'
+          || typeKey == 'bonus'
+          || typeKey == 'incentive'
+          || typeKey == 'advance'
+          || typeKey == 'extra'
+          || typeKey == 'other');
+    }
+
+    function isValidJoinCodeString(code) {
+      return code is string && code.matches("^[A-Z0-9]{8}$");
+    }
+
+    function familyDocPath(familyId) {
+      return /databases/$(database)/documents/families/$(familyId);
+    }
+
+    function isFamilyOwner(familyId) {
+      return isAuthenticated()
+        && exists(familyDocPath(familyId))
+        && get(familyDocPath(familyId)).data.ownerId == request.auth.uid;
+    }
+
+    function isFamilyMember(familyId) {
+      return isAuthenticated()
+        && exists(familyDocPath(familyId))
+        && (get(familyDocPath(familyId)).data.ownerId == request.auth.uid
+          || request.auth.uid in get(familyDocPath(familyId)).data.memberIds);
+    }
+
+    function isValidUserProfile(data) {
+      return hasRequiredFields(['uid', 'displayName', 'role', 'activeFamilyId', 'updatedAt'])
+        && hasOnlyAllowedFields(['uid', 'displayName', 'role', 'activeFamilyId', 'updatedAt'])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() <= 100
+        && isValidRole(data.role)
+        && data.activeFamilyId is string && data.activeFamilyId.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBackupSnapshot(data) {
+      return hasRequiredFields(['uid', 'label', 'version', 'categoriesCount', 'expensesCount', 'incomesCount', 'payloadJson', 'createdAt'])
+        && hasOnlyAllowedFields(['uid', 'label', 'version', 'categoriesCount', 'expensesCount', 'incomesCount', 'payloadJson', 'createdAt'])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
+        && data.label is string && data.label.size() > 0 && data.label.size() <= 120
+        && data.version is int && data.version >= 1 && data.version <= 10
+        && data.categoriesCount is int && data.categoriesCount >= 0 && data.categoriesCount <= 5000
+        && data.expensesCount is int && data.expensesCount >= 0 && data.expensesCount <= 100000
+        && data.incomesCount is int && data.incomesCount >= 0 && data.incomesCount <= 100000
+        && data.payloadJson is string && data.payloadJson.size() > 0 && data.payloadJson.toUtf8().size() <= 900000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFamilyGroup(data) {
+      return hasRequiredFields(['ownerId', 'ownerName', 'familyName', 'joinCode', 'memberIds', 'memberNames', 'memberRoles', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerId', 'ownerName', 'familyName', 'joinCode', 'memberIds', 'memberNames', 'memberRoles', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.ownerName is string && data.ownerName.size() <= 100
+        && data.familyName is string && data.familyName.size() > 0 && data.familyName.size() <= 100
+        && isValidJoinCodeString(data.joinCode)
+        && data.memberIds is list && data.memberIds.size() <= 20
+        && data.memberIds.size() == data.memberIds.toSet().size()
+        && data.ownerId in data.memberIds
+        && data.memberNames is map && data.memberNames.size() <= 20
+        && data.memberRoles is map && data.memberRoles.size() <= 20
+        && data.memberNames.keys().toSet() == data.memberIds.toSet()
+        && data.memberRoles.keys().toSet() == data.memberIds.toSet()
+        && data.memberNames[data.ownerId] is string
+        && data.memberNames[data.ownerId].size() <= 100
+        && data.memberRoles[data.ownerId] == 'father'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyCode(data, code) {
+      return isValidJoinCodeString(code)
+        && hasRequiredFields(['familyId', 'ownerId', 'active', 'createdAt'])
+        && hasOnlyAllowedFields(['familyId', 'ownerId', 'active', 'createdAt'])
+        && data.familyId is string && data.familyId.size() > 0 && data.familyId.size() <= 128
+        && data.familyId.matches('^[^/]+$')
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.active is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFamilyExpense(data) {
+      return hasRequiredFields(['familyId', 'memberUid', 'memberName', 'memberRole', 'amount', 'categoryName', 'categoryIconKey', 'categoryColorValue', 'title', 'note', 'calculationExpression', 'date', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['familyId', 'memberUid', 'memberName', 'memberRole', 'amount', 'categoryName', 'categoryIconKey', 'categoryColorValue', 'title', 'note', 'calculationExpression', 'date', 'createdAt', 'updatedAt'])
+        && data.familyId is string && data.familyId.size() > 0 && data.familyId.size() <= 128
+        && data.memberUid is string && data.memberUid.size() > 0 && data.memberUid.size() <= 128
+        && data.memberName is string && data.memberName.size() <= 100
+        && isValidRole(data.memberRole)
+        && data.amount is number && data.amount > 0 && data.amount <= 10000000
+        && data.categoryName is string && data.categoryName.size() > 0 && data.categoryName.size() <= 80
+        && data.categoryIconKey is string && data.categoryIconKey.size() > 0 && data.categoryIconKey.size() <= 40
+        && data.categoryColorValue is int && data.categoryColorValue >= 0 && data.categoryColorValue <= 4294967295
+        && data.title is string && data.title.size() <= 200
+        && data.note is string && data.note.size() <= 1000
+        && data.calculationExpression is string && data.calculationExpression.size() <= 200
+        && data.date is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyIncome(data) {
+      return hasRequiredFields(['familyId', 'targetMemberUid', 'targetMemberName', 'createdByUid', 'typeKey', 'amount', 'title', 'note', 'date', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['familyId', 'targetMemberUid', 'targetMemberName', 'createdByUid', 'typeKey', 'amount', 'title', 'note', 'date', 'createdAt', 'updatedAt'])
+        && data.familyId is string && data.familyId.size() > 0 && data.familyId.size() <= 128
+        && data.targetMemberUid is string && data.targetMemberUid.size() > 0 && data.targetMemberUid.size() <= 128
+        && data.targetMemberName is string && data.targetMemberName.size() <= 100
+        && data.createdByUid is string && data.createdByUid.size() > 0 && data.createdByUid.size() <= 128
+        && isValidIncomeType(data.typeKey)
+        && data.amount is number && data.amount > 0 && data.amount <= 10000000
+        && data.title is string && data.title.size() <= 200
+        && data.note is string && data.note.size() <= 1000
+        && data.date is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isSelfJoiningFamily(familyId) {
+      return isAuthenticated()
+        && !(request.auth.uid in resource.data.memberIds)
+        && exists(/databases/$(database)/documents/family_codes/$(resource.data.joinCode))
+        && get(/databases/$(database)/documents/family_codes/$(resource.data.joinCode)).data.active == true
+        && get(/databases/$(database)/documents/family_codes/$(resource.data.joinCode)).data.familyId == familyId
+        && get(/databases/$(database)/documents/family_codes/$(resource.data.joinCode)).data.ownerId == resource.data.ownerId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'memberNames', 'memberRoles', 'updatedAt'])
+        && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+        && request.resource.data.memberIds.size() == request.resource.data.memberIds.toSet().size()
+        && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().union([request.auth.uid].toSet())
+        && (request.auth.uid in request.resource.data.memberNames)
+        && request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([request.auth.uid])
+        && request.resource.data.memberNames[request.auth.uid] is string
+        && request.resource.data.memberNames[request.auth.uid].size() <= 100
+        && (request.auth.uid in request.resource.data.memberRoles)
+        && request.resource.data.memberRoles.diff(resource.data.memberRoles).affectedKeys().hasOnly([request.auth.uid])
+        && (request.resource.data.memberRoles[request.auth.uid] == 'wife'
+          || request.resource.data.memberRoles[request.auth.uid] == 'child');
+    }
+
+    function isSelfLeavingFamily() {
+      return isAuthenticated()
+        && request.auth.uid != resource.data.ownerId
+        && (request.auth.uid in resource.data.memberIds)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'memberNames', 'memberRoles', 'updatedAt'])
+        && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1
+        && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().difference([request.auth.uid].toSet())
+        && !(request.auth.uid in request.resource.data.memberNames)
+        && !(request.auth.uid in request.resource.data.memberRoles)
+        && request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([request.auth.uid])
+        && request.resource.data.memberRoles.diff(resource.data.memberRoles).affectedKeys().hasOnly([request.auth.uid]);
+    }
+
+    match /users/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && isValidUserProfile(request.resource.data);
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(['uid'])
+        && isValidUserProfile(request.resource.data);
+    }
+
+    match /user_backups/{userId}/snapshots/{snapshotId} {
+      allow get, list, delete: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && isValidBackupSnapshot(request.resource.data);
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(['uid', 'createdAt'])
+        && isValidBackupSnapshot(request.resource.data);
+    }
+
+    match /family_codes/{code} {
+      allow get: if isAuthenticated() && isValidJoinCodeString(code);
+      allow list: if false;
+      allow create: if isAuthenticated()
+        && isValidFamilyCode(request.resource.data, code)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.active == true
+        && existsAfter(familyDocPath(request.resource.data.familyId))
+        && getAfter(familyDocPath(request.resource.data.familyId)).data.ownerId == request.auth.uid
+        && getAfter(familyDocPath(request.resource.data.familyId)).data.joinCode == code;
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['familyId', 'ownerId', 'createdAt'])
+        && isValidFamilyCode(request.resource.data, code);
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /families/{familyId} {
+      allow get, list: if isAuthenticated()
+        && (resource.data.ownerId == request.auth.uid
+          || request.auth.uid in resource.data.memberIds);
+      allow create: if isAuthenticated()
+        && isValidFamilyGroup(request.resource.data)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.memberRoles[request.auth.uid] == 'father'
+        && existsAfter(/databases/$(database)/documents/family_codes/$(request.resource.data.joinCode))
+        && getAfter(/databases/$(database)/documents/family_codes/$(request.resource.data.joinCode)).data.familyId == familyId
+        && getAfter(/databases/$(database)/documents/family_codes/$(request.resource.data.joinCode)).data.ownerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/family_codes/$(request.resource.data.joinCode)).data.active == true;
+      allow update: if isAuthenticated()
+        && isValidFamilyGroup(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'joinCode', 'createdAt'])
+        && (
+          (resource.data.ownerId == request.auth.uid
+            && request.resource.data.memberIds.toSet().difference(resource.data.memberIds.toSet()).size() == 0
+            && request.resource.data.memberRoles.diff(resource.data.memberRoles).addedKeys().size() == 0
+            && request.resource.data.memberRoles.diff(resource.data.memberRoles).changedKeys().size() == 0
+            && request.resource.data.memberNames.diff(resource.data.memberNames).addedKeys().size() == 0
+            && request.resource.data.memberNames.diff(resource.data.memberNames).changedKeys().hasOnly([resource.data.ownerId]))
+          || (areImmutableFieldsUnchanged(['ownerName', 'familyName'])
+            && (isSelfJoiningFamily(familyId) || isSelfLeavingFamily()))
+        );
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+
+      match /expenses/{expenseId} {
+        allow get, list: if isFamilyOwner(familyId)
+          || (isFamilyMember(familyId) && resource.data.memberUid == request.auth.uid);
+        allow create: if isFamilyMember(familyId)
+          && isValidFamilyExpense(request.resource.data)
+          && request.resource.data.familyId == familyId
+          && request.resource.data.memberUid == request.auth.uid
+          && request.resource.data.memberRole == get(familyDocPath(familyId)).data.memberRoles.get(request.auth.uid, '')
+          && request.resource.data.memberName == get(familyDocPath(familyId)).data.memberNames.get(request.auth.uid, '');
+        allow update: if isFamilyMember(familyId)
+          && resource.data.memberUid == request.auth.uid
+          && areImmutableFieldsUnchanged(['familyId', 'memberUid', 'memberRole', 'memberName', 'createdAt'])
+          && isValidFamilyExpense(request.resource.data);
+        allow delete: if isFamilyOwner(familyId)
+          || (isFamilyMember(familyId) && resource.data.memberUid == request.auth.uid);
+      }
+
+      match /incomes/{incomeId} {
+        allow get, list: if isFamilyOwner(familyId)
+          || (isFamilyMember(familyId) && resource.data.targetMemberUid == request.auth.uid);
+        allow create: if isFamilyOwner(familyId)
+          && isValidFamilyIncome(request.resource.data)
+          && request.resource.data.familyId == familyId
+          && request.resource.data.createdByUid == request.auth.uid;
+        allow update: if isFamilyOwner(familyId)
+          && areImmutableFieldsUnchanged(['familyId', 'createdByUid', 'targetMemberUid', 'targetMemberName', 'createdAt'])
+          && isValidFamilyIncome(request.resource.data);
+        allow delete: if isFamilyOwner(familyId);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

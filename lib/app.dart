@@ -2,27 +2,35 @@ import 'package:cupertino_ui/cupertino_ui.dart'
     show GlobalCupertinoLocalizations;
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
-import 'package:material_ui/material_ui.dart';
 import 'package:masarify/core/theme/app_theme.dart';
 import 'package:masarify/core/update/app_update_service.dart';
+import 'package:masarify/data/cloud/cloud_backend_service.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
+import 'package:masarify/data/repositories/family_member_repository.dart';
+import 'package:masarify/data/repositories/income_repository.dart';
 import 'package:masarify/data/repositories/settings_repository.dart';
 import 'package:masarify/presentation/screens/app_shell.dart';
 import 'package:masarify/state/categories_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/family_provider.dart';
+import 'package:masarify/state/incomes_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:masarify/state/update_provider.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-/// Root widget wiring repositories, providers, Arabic RTL localization,
-/// and Material 3 light/dark themes.
+/// Root widget wiring repositories, providers, Firebase sync, font scaling,
+/// Arabic RTL localization, and Material 3 light/dark themes.
 class MasarifyApp extends StatelessWidget {
   const MasarifyApp({
     super.key,
     required this.settingsRepository,
     required this.categoryRepository,
     required this.expenseRepository,
+    this._incomeRepository,
+    this._familyMemberRepository,
+    this._cloudService,
     this.updateService,
     this.clock,
   });
@@ -30,11 +38,19 @@ class MasarifyApp extends StatelessWidget {
   final SettingsRepository settingsRepository;
   final CategoryRepository categoryRepository;
   final ExpenseRepository expenseRepository;
+  final IncomeRepository? _incomeRepository;
+  final FamilyMemberRepository? _familyMemberRepository;
+  final CloudBackendService? _cloudService;
   final AppUpdateService? updateService;
   final DateTime Function()? clock;
 
   @override
   Widget build(BuildContext context) {
+    final incomeRepo = _incomeRepository ?? InMemoryIncomeRepository();
+    final memberRepo =
+        _familyMemberRepository ?? InMemoryFamilyMemberRepository();
+    final cloud = _cloudService ?? InMemoryCloudBackendService();
+
     return MultiProvider(
       providers: [
         ChangeNotifierProvider<SettingsProvider>(
@@ -81,6 +97,39 @@ class MasarifyApp extends StatelessWidget {
             return expenses;
           },
         ),
+        ChangeNotifierProxyProvider<ExpensesProvider, IncomesProvider>(
+          create: (ctx) {
+            final incomes = IncomesProvider(incomeRepo, clock: clock);
+            incomes.syncRange(ctx.read<ExpensesProvider>().currentRange);
+            return incomes;
+          },
+          update: (ctx, expenses, previous) {
+            final incomes =
+                previous ?? IncomesProvider(incomeRepo, clock: clock);
+            incomes.syncRange(expenses.currentRange);
+            return incomes;
+          },
+        ),
+        ChangeNotifierProxyProvider<SettingsProvider, FamilyProvider>(
+          create: (ctx) {
+            final fp = FamilyProvider(
+              cloudService: cloud,
+              memberRepository: memberRepo,
+            );
+            fp.syncRole(ctx.read<SettingsProvider>().familyRole);
+            Future.microtask(fp.initialize);
+            return fp;
+          },
+          update: (ctx, settings, previous) {
+            final fp = previous ??
+                FamilyProvider(
+                  cloudService: cloud,
+                  memberRepository: memberRepo,
+                );
+            fp.syncRole(settings.familyRole);
+            return fp;
+          },
+        ),
       ],
       child: Consumer<SettingsProvider>(
         builder: (context, settings, _) {
@@ -101,9 +150,18 @@ class MasarifyApp extends StatelessWidget {
               GlobalCupertinoLocalizations.delegate,
             ],
             builder: (context, child) {
-              return Directionality(
-                textDirection: TextDirection.rtl,
-                child: child ?? const SizedBox.shrink(),
+              final media = MediaQuery.of(context);
+              final effectiveScale =
+                  (media.textScaler.scale(1.0) * settings.fontScale)
+                      .clamp(0.8, 1.5);
+              return MediaQuery(
+                data: media.copyWith(
+                  textScaler: TextScaler.linear(effectiveScale),
+                ),
+                child: Directionality(
+                  textDirection: TextDirection.rtl,
+                  child: child ?? const SizedBox.shrink(),
+                ),
               );
             },
             home: const AppShell(),

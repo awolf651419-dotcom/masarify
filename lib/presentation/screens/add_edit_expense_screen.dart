@@ -7,6 +7,7 @@ import 'package:masarify/presentation/widgets/calculator_pad.dart';
 import 'package:masarify/presentation/widgets/category_editor_sheet.dart';
 import 'package:masarify/state/categories_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/family_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:provider/provider.dart';
 
@@ -209,31 +210,50 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
 
     setState(() => _isSaving = true);
     final expensesProvider = context.read<ExpensesProvider>();
+    final categoriesProvider = context.read<CategoriesProvider>();
+    final familyProvider = context.read<FamilyProvider>();
+    final settings = context.read<SettingsProvider>();
 
     try {
+      final ExpenseModel savedExpense;
       if (_isEditing) {
-        await expensesProvider.updateExpense(
-          widget.existing!.copyWith(
-            amount: CalculatorEngine.roundClean(amount),
-            categoryId: _selectedCategoryId!,
-            title: _titleController.text.trim(),
-            note: _noteController.text.trim().isEmpty
-                ? null
-                : _noteController.text.trim(),
-            clearNote: _noteController.text.trim().isEmpty,
-            calculationExpression: _savedExpression,
-            clearCalculationExpression: _savedExpression == null,
-            date: _selectedDate,
-          ),
+        final updated = widget.existing!.copyWith(
+          amount: CalculatorEngine.roundClean(amount),
+          categoryId: _selectedCategoryId!,
+          title: _titleController.text.trim(),
+          note: _noteController.text.trim().isEmpty
+              ? null
+              : _noteController.text.trim(),
+          clearNote: _noteController.text.trim().isEmpty,
+          calculationExpression: _savedExpression,
+          clearCalculationExpression: _savedExpression == null,
+          date: _selectedDate,
+          familyId: settings.activeFamilyId.isEmpty
+              ? null
+              : settings.activeFamilyId,
+          memberRole: settings.familyRole.key,
+          memberName: settings.userDisplayName,
         );
+        await expensesProvider.updateExpense(updated);
+        savedExpense = updated;
       } else {
-        await expensesProvider.addExpense(
+        savedExpense = await expensesProvider.addExpense(
           amount: CalculatorEngine.roundClean(amount),
           categoryId: _selectedCategoryId!,
           title: _titleController.text.trim(),
           note: _noteController.text.trim(),
           calculationExpression: _savedExpression,
           date: _selectedDate,
+        );
+      }
+
+      final cat = categoriesProvider.categoryById(_selectedCategoryId!);
+      if (cat != null && familyProvider.isLinkedToFamily) {
+        await familyProvider.syncExpenseToFamily(
+          expense: savedExpense,
+          category: cat,
+          memberName: settings.userDisplayName,
+          role: settings.familyRole,
         );
       }
       if (mounted) Navigator.of(context).pop(true);

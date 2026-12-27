@@ -1,0 +1,556 @@
+import 'package:masarify/core/constants/category_presets.dart';
+import 'package:masarify/core/utils/arabic_normalizer.dart';
+import 'package:masarify/core/utils/budget_calculator.dart';
+import 'package:masarify/core/utils/currency_formatter.dart';
+import 'package:masarify/core/utils/date_period_calculator.dart';
+import 'package:masarify/data/models/family_models.dart';
+import 'package:masarify/data/models/income_model.dart';
+import 'package:masarify/state/categories_provider.dart';
+import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/family_provider.dart';
+import 'package:masarify/state/settings_provider.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+/// Detailed real-time breakdown screen for a family member (Wife / Child)
+/// showing allowance/bonuses, spent by category, days pace, and expense list.
+class MemberDetailScreen extends StatelessWidget {
+  const MemberDetailScreen({
+    super.key,
+    required this.memberKey,
+    required this.memberName,
+    required this.memberRole,
+    this.fallbackAllowance = 0.0,
+  });
+
+  final String memberKey;
+  final String memberName;
+  final FamilyRole memberRole;
+  final double fallbackAllowance;
+
+  Future<void> _assignAllowance(BuildContext context) async {
+    final result = await showDialog<({
+      IncomeType type,
+      double amount,
+      String title,
+      bool logAsFatherExpense,
+    })>(
+      context: context,
+      builder: (_) => _AssignMemberIncomeDialog(memberName: memberName),
+    );
+    if (result == null || !context.mounted) return;
+
+    final familyProvider = context.read<FamilyProvider>();
+    final expensesProvider = context.read<ExpensesProvider>();
+    final categoriesProvider = context.read<CategoriesProvider>();
+
+    await familyProvider.assignMemberIncome(
+      targetMemberKey: memberKey,
+      targetMemberName: memberName,
+      type: result.type,
+      amount: result.amount,
+      title: result.title,
+    );
+
+    if (result.logAsFatherExpense) {
+      final cats = categoriesProvider.activeCategories;
+      final fallbackCat = cats.firstWhere(
+        (c) => c.iconKey == 'wallet' || c.name.contains('مصروف'),
+        orElse: () => cats.first,
+      );
+      if (fallbackCat.id != null) {
+        await expensesProvider.addExpense(
+          amount: result.amount,
+          categoryId: fallbackCat.id!,
+          title: result.title.isNotEmpty
+              ? '${result.title} ($memberName)'
+              : '${result.type.labelAr} - $memberName',
+        );
+      }
+    }
+
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('تم تسجيل ${result.type.labelAr} لـ $memberName بنجاح'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final familyProvider = context.watch<FamilyProvider>();
+    final expensesProvider = context.watch<ExpensesProvider>();
+    final settings = context.watch<SettingsProvider>();
+    final currency = settings.currencySymbol;
+    final range = expensesProvider.currentRange;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    final expenses = familyProvider.expensesForMember(memberKey, range);
+    final incomes = familyProvider.incomesForMember(memberKey, range);
+
+    final totalSpent = expenses.fold<double>(0.0, (sum, e) => sum + e.amount);
+    final assignedFromCloud =
+        incomes.fold<double>(0.0, (sum, i) => sum + i.amount);
+    final totalAssigned =
+        assignedFromCloud > 0 ? assignedFromCloud : fallbackAllowance;
+
+    final budget = BudgetCalculator.compute(
+      totalIncome: totalAssigned,
+      totalSpent: totalSpent,
+      range: range,
+    );
+
+    // Group expenses by category name for "صرفت إيه وفي الأقسام المختلفة"
+    final catTotals = <String, ({double total, int count, String iconKey, int colorValue})>{};
+    for (final e in expenses) {
+      final existing = catTotals[e.categoryName];
+      catTotals[e.categoryName] = (
+        total: (existing?.total ?? 0.0) + e.amount,
+        count: (existing?.count ?? 0) + 1,
+        iconKey: e.categoryIconKey,
+        colorValue: e.categoryColorValue,
+      );
+    }
+    final catEntries = catTotals.entries.toList()
+      ..sort((a, b) => b.value.total.compareTo(a.value.total));
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('$memberName · ${memberRole.shortLabelAr}'),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _assignAllowance(context),
+        icon: const Icon(Icons.add_card_rounded),
+        label: const Text(
+          'إضافة مصروف / مكافأة',
+          style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+        children: <Widget>[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    DatePeriodCalculator.formatPeriodLabel(
+                      range,
+                      monthStartDay: settings.monthStartDay,
+                    ),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: colors.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _MiniStat(
+                          label: 'المصروف المحدد',
+                          value: CurrencyFormatter.format(
+                            totalAssigned,
+                            symbol: currency,
+                          ),
+                          color: const Color(0xFF2563EB),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _MiniStat(
+                          label: 'تم صرفه',
+                          value: CurrencyFormatter.format(
+                            totalSpent,
+                            symbol: currency,
+                          ),
+                          color: const Color(0xFFEA580C),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _MiniStat(
+                          label: 'المتبقي',
+                          value: CurrencyFormatter.format(
+                            budget.remainingBalance,
+                            symbol: currency,
+                          ),
+                          color: budget.isOverBudget
+                              ? colors.error
+                              : const Color(0xFF16A34A),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (budget.hasBudget) ...<Widget>[
+                    const SizedBox(height: 12),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: (budget.spentPercentage / 100.0).clamp(0.0, 1.0),
+                        minHeight: 8,
+                        color: budget.isOverBudget
+                            ? colors.error
+                            : colors.primary,
+                        backgroundColor: colors.surfaceContainerHighest,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'نسبة الصرف ${budget.spentPercentage.toStringAsFixed(0)}% مقابل ${budget.daysElapsedPercentage.toStringAsFixed(0)}% من الأيام (يوم ${budget.elapsedDays} من ${budget.totalDays})',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (incomes.isNotEmpty) ...<Widget>[
+            Text(
+              'المصروف والبنود الإضافية المرسلة',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            ...incomes.map((inc) {
+              final type = IncomeType.fromKey(inc.typeKey);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: type.color.withValues(alpha: 0.14),
+                      child: Icon(type.icon, color: type.color, size: 20),
+                    ),
+                    title: Text(
+                      inc.title.isNotEmpty ? inc.title : type.labelAr,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      '${type.labelAr} · ${DatePeriodCalculator.formatShortDate(inc.date)}',
+                    ),
+                    trailing: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                        CurrencyFormatter.format(inc.amount, symbol: currency),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF16A34A),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+            const SizedBox(height: 8),
+          ],
+          Text(
+            'التوزيع على الأقسام',
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: catEntries.isEmpty
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text('لا توجد مصروفات مسجلة في هذه الفترة بعد'),
+                      ),
+                    )
+                  : Column(
+                      children: catEntries.map((entry) {
+                        final pct = totalSpent <= 0
+                            ? 0.0
+                            : (entry.value.total / totalSpent) * 100.0;
+                        final catColor = Color(entry.value.colorValue);
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Column(
+                            children: <Widget>[
+                              Row(
+                                children: <Widget>[
+                                  Icon(
+                                    CategoryPresets.iconForKey(
+                                      entry.value.iconKey,
+                                    ),
+                                    color: catColor,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '${entry.key} (${entry.value.count})',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  Directionality(
+                                    textDirection: TextDirection.ltr,
+                                    child: Text(
+                                      CurrencyFormatter.format(
+                                        entry.value.total,
+                                        symbol: currency,
+                                      ),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(5),
+                                child: LinearProgressIndicator(
+                                  value: (pct / 100.0).clamp(0.0, 1.0),
+                                  minHeight: 5,
+                                  color: catColor,
+                                  backgroundColor:
+                                      colors.surfaceContainerHighest,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'تفاصيل المصروفات (${expenses.length})',
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (expenses.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text(
+                  'عندما يسجّل الفرد أي مصروف من هاتفه المربوط بالكود، سيظهر هنا تلقائياً أول بأول.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            )
+          else
+            ...expenses.map((e) {
+              final catColor = Color(e.categoryColorValue);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: catColor.withValues(alpha: 0.14),
+                      child: Icon(
+                        CategoryPresets.iconForKey(e.categoryIconKey),
+                        color: catColor,
+                        size: 20,
+                      ),
+                    ),
+                    title: Text(
+                      e.title.isNotEmpty ? e.title : e.categoryName,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      '${e.categoryName} · ${DatePeriodCalculator.formatShortDate(e.date)} ${DatePeriodCalculator.formatTime(e.date)}',
+                    ),
+                    trailing: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                        CurrencyFormatter.format(e.amount, symbol: currency),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniStat extends StatelessWidget {
+  const _MiniStat({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: <Widget>[
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+          const SizedBox(height: 3),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Text(
+                value,
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AssignMemberIncomeDialog extends StatefulWidget {
+  const _AssignMemberIncomeDialog({required this.memberName});
+
+  final String memberName;
+
+  @override
+  State<_AssignMemberIncomeDialog> createState() =>
+      _AssignMemberIncomeDialogState();
+}
+
+class _AssignMemberIncomeDialogState extends State<_AssignMemberIncomeDialog> {
+  final _amountController = TextEditingController();
+  final _titleController = TextEditingController();
+  IncomeType _type = IncomeType.allowance;
+  bool _logAsFatherExpense = true;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final amount = double.tryParse(
+      ArabicNormalizer.normalizeDigits(_amountController.text.trim()),
+    );
+    if (amount == null || amount <= 0) {
+      setState(() => _errorText = 'أدخل مبلغاً أكبر من صفر');
+      return;
+    }
+    Navigator.of(context).pop((
+      type: _type,
+      amount: amount,
+      title: _titleController.text.trim(),
+      logAsFatherExpense: _logAsFatherExpense,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('إضافة رصيد لـ ${widget.memberName}'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <IncomeType>[
+                IncomeType.allowance,
+                IncomeType.bonus,
+                IncomeType.incentive,
+                IncomeType.advance,
+                IncomeType.extra,
+              ].map((t) {
+                return ChoiceChip(
+                  label: Text(t.labelAr),
+                  selected: _type == t,
+                  onSelected: (_) => setState(() => _type = t),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: TextField(
+                key: const Key('assign_member_amount_field'),
+                controller: _amountController,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'المبلغ',
+                  errorText: _errorText,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _titleController,
+              decoration: const InputDecoration(
+                labelText: 'البيان (اختياري)',
+                hintText: 'مثال: مصروف الشهر',
+              ),
+            ),
+            const SizedBox(height: 6),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _logAsFatherExpense,
+              onChanged: (v) =>
+                  setState(() => _logAsFatherExpense = v ?? true),
+              title: const Text(
+                'تسجيله أيضاً ضمن مصروفات الأب',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton(
+          key: const Key('confirm_assign_member_income_button'),
+          onPressed: _save,
+          child: const Text('حفظ وإرسال'),
+        ),
+      ],
+    );
+  }
+}

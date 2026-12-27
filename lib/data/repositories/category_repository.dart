@@ -3,11 +3,12 @@ import 'package:masarify/data/database/app_database.dart';
 import 'package:masarify/data/models/category_model.dart';
 import 'package:sqflite/sqflite.dart';
 
-/// Repository contract for managing expense categories.
+/// Repository contract for managing expense categories and display order.
 abstract class CategoryRepository {
   Future<List<CategoryModel>> getAll({bool includeArchived = false});
   Future<CategoryModel> insert(CategoryModel category);
   Future<void> update(CategoryModel category);
+  Future<void> reorder(List<int> orderedIds);
   Future<void> archive(int id, {required bool archived});
   Future<int> countExpenses(int categoryId);
   Future<void> delete(int id, {int? reassignToCategoryId});
@@ -36,8 +37,9 @@ class SqliteCategoryRepository implements CategoryRepository {
     final maxRows = await db.rawQuery(
       'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM ${AppDatabase.categoriesTable}',
     );
-    final nextOrder =
-        category.sortOrder > 0 ? category.sortOrder : ((maxRows.first['max_order'] as int? ?? -1) + 1);
+    final nextOrder = category.sortOrder > 0
+        ? category.sortOrder
+        : ((maxRows.first['max_order'] as int? ?? -1) + 1);
     final toInsert = category.copyWith(sortOrder: nextOrder);
     final id = await db.insert(
       AppDatabase.categoriesTable,
@@ -59,6 +61,21 @@ class SqliteCategoryRepository implements CategoryRepository {
       where: 'id = ?',
       whereArgs: <Object>[category.id!],
     );
+  }
+
+  @override
+  Future<void> reorder(List<int> orderedIds) async {
+    final db = await _appDatabase.database;
+    await db.transaction((txn) async {
+      for (var i = 0; i < orderedIds.length; i++) {
+        await txn.update(
+          AppDatabase.categoriesTable,
+          <String, Object?>{'sort_order': i},
+          where: 'id = ?',
+          whereArgs: <Object>[orderedIds[i]],
+        );
+      }
+    });
   }
 
   @override
@@ -131,10 +148,10 @@ class InMemoryCategoryRepository implements CategoryRepository {
   final List<CategoryModel> _items = <CategoryModel>[];
   int _nextId = 1;
 
-  /// Optional hooks so widget tests can coordinate reassignment/counts with
-  /// an [InMemoryExpenseRepository].
   void Function(int fromId, int toId)? onReassignExpenses;
   int Function(int categoryId)? expenseCounter;
+
+  List<CategoryModel> get currentItems => List<CategoryModel>.unmodifiable(_items);
 
   @override
   Future<List<CategoryModel>> getAll({bool includeArchived = false}) async {
@@ -167,6 +184,16 @@ class InMemoryCategoryRepository implements CategoryRepository {
     final index = _items.indexWhere((c) => c.id == category.id);
     if (index != -1) {
       _items[index] = category;
+    }
+  }
+
+  @override
+  Future<void> reorder(List<int> orderedIds) async {
+    for (var i = 0; i < orderedIds.length; i++) {
+      final idx = _items.indexWhere((c) => c.id == orderedIds[i]);
+      if (idx != -1) {
+        _items[idx] = _items[idx].copyWith(sortOrder: i);
+      }
     }
   }
 

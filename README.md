@@ -12,37 +12,61 @@
 - **تحديد يوم بداية الشهر** من الإعدادات (1–31) مع معالجة تلقائية للشهور الأقصر مثل فبراير.
 - **الوضع الداكن والفاتح (Dark / Light / System)** مع زر تبديل سريع من الشريط العلوي.
 - **تقارير ورسوم بيانية**: رسم دائري (Donut Chart) لتوزيع الأقسام ومخطط أعمدة لتتبع المصروفات خلال الفترة.
-- **نسخ احتياطي واستعادة** بصيغة JSON عبر الحافظة.
+- **نسخ احتياطي واستعادة** بصيغة JSON عبر الحافظة (إصدار `v2` يشمل الأقسام والمصروفات والرواتب والإعدادات)، بالإضافة إلى **النسخ الاحتياطي السحابي على جوجل (Firestore)**.
+- **تغيير حجم الخط بالكامل** (تصغير / تكبير من `85%` إلى `135%`) مع معاينة فورية واختيارات سريعة (`صغير` / `عادي` / `كبير` / `كبير جداً`).
+- **تغيير ترتيب الأقسام الظاهر** بالسحب والإفلات أو عبر أزرار الأسهم (`↑` / `↓`) مع حفظ الترتيب في قاعدة البيانات.
+- **إدارة ميزانية الأسرة والربط اللحظي**:
+  - اختيار الدور (`الأب (رئيسي)` / `الزوجة` / `الأولاد`).
+  - إنشاء مجموعة أسرة وتوليد **كود ربط** مشاركة للأجهزة الأخرى (الزوجة والأولاد).
+  - متابعة مصاريف كل فرد أول بأول وتفصيل صرفه داخل الأقسام المختلفة، مع إمكانية إضافة أفراد محلياً قبل ربط هواتفهم.
+- **الراتب والمصروف والرصيد الإضافي ونسبة الصرف على الأيام**:
+  - تسجيل الراتب/المصروف الأساسي مع بنود إضافية (`مكافأة`، `حافز`، `سلفة`، `دخل إضافي`، `رصيد آخر`).
+  - عرض الرصيد الكلي، المصروف، المتبقي، نسبة الصرف مقابل نسبة الأيام المنقضية، والمتاح يومياً على الشاشة الرئيسية والتقارير.
 
 ## معمارية المشروع
 
 ```text
 lib/
-├── main.dart                     # نقطة التشغيل وربط مستودعات SQLite و SharedPreferences
-├── app.dart                      # إعداد Providers واللغة العربية RTL والثيم
+├── main.dart                     # نقطة التشغيل وتهيئة Firebase وربط SQLite و SharedPreferences
+├── app.dart                      # إعداد Providers وتحجيم الخط واللغة العربية RTL والثيم
+├── firebase_options.dart         # إعدادات Firebase (المشروع cedar-arcanum-l9nlt وقاعدة masarify-db)
 ├── core/
 │   ├── constants/
 │   │   └── category_presets.dart # كتالوج الأيقونات الآمن لـ tree-shaking والألوان والأقسام الافتراضية
+│   ├── firebase/
+│   │   └── firestore_error_info.dart # تنسيق أخطاء Firestore بشكل آمن
 │   ├── theme/
 │   │   └── app_theme.dart        # ثيم Material 3 الفاتح والداكن وخط Cairo
 │   └── utils/
 │       ├── arabic_normalizer.dart      # توحيد النص العربي والأرقام للبحث
+│       ├── budget_calculator.dart      # حساب الرصيد المتبقي ونسبة الصرف مقابل الأيام
 │       ├── calculator_engine.dart      # محرك الآلة الحاسبة وأولويات العمليات
 │       ├── currency_formatter.dart     # تنسيق المبالغ والعملة
 │       └── date_period_calculator.dart # حساب الفترات نصف المفتوحة [start, end)
 ├── data/
+│   ├── cloud/
+│   │   └── cloud_backend_service.dart  # خدمة Firebase Auth + Firestore + InMemory للاختبارات
 │   ├── database/
-│   │   └── app_database.dart     # قاعدة بيانات SQLite والترحيل (migrations)
-│   ├── models/                   # نماذج البيانات (Category, Expense, Filter, Settings, Period)
-│   └── repositories/             # العقود (Interfaces) + تطبيقات SQLite/SharedPrefs + InMemory للاختبارات
+│   │   └── app_database.dart           # قاعدة بيانات SQLite (Schema v2) والترحيل (migrations)
+│   ├── models/                         # نماذج البيانات (Category, Expense, Income, Family, Settings, Period)
+│   └── repositories/                   # العقود (Interfaces) + تطبيقات SQLite/SharedPrefs + InMemory للاختبارات
 ├── state/
-│   ├── settings_provider.dart    # إدارة الثيم وبداية الشهر والأسبوع والعملة
-│   ├── categories_provider.dart  # إدارة الأقسام وعدد مصروفات كل قسم
-│   └── expenses_provider.dart    # إدارة المصروفات والفترات والفلاتر والتحليلات والنسخ الاحتياطي
+│   ├── settings_provider.dart    # إدارة الثيم وبداية الشهر والأسبوع والعملة وحجم الخط ودور الأسرة
+│   ├── categories_provider.dart  # إدارة الأقسام والترتيب وعدد مصروفات كل قسم
+│   ├── expenses_provider.dart    # إدارة المصروفات والفترات والفلاتر والتحليلات والنسخ الاحتياطي v2
+│   ├── incomes_provider.dart     # إدارة الراتب والمصروف والبنود الإضافية
+│   └── family_provider.dart      # إدارة مجموعة الأسرة والمزامنة اللحظية والنسخ السحابي
 └── presentation/
-    ├── screens/                  # الشاشات (AppShell, Home, AddEditExpense, Reports, Categories, Settings)
-    └── widgets/                  # المكونات (PeriodHeader, CalculatorPad, ExpenseListTile, Charts, Sheets)
+    ├── screens/                  # الشاشات (AppShell, Home, AddEditExpense, Reports, Family, MemberDetail, Categories, Settings)
+    └── widgets/                  # المكونات (PeriodHeader, CalculatorPad, ExpenseListTile, IncomeLedgerSheet, Charts, Sheets)
 ```
+
+## إعداد السحابة (Firebase & Google Cloud)
+- **المشروع**: `cedar-arcanum-l9nlt` (منطقة `europe-west2`)
+- **قاعدة البيانات**: Firestore Enterprise المسماة `masarify-db` (مع قواعد الأمان في `firestore.rules`)
+- **المصادقة**: Firebase Auth (Google Sign-In)
+- **مسار النسخ الاحتياطية الخاصة بكل مستخدم**: `/user_backups/{uid}/snapshots/{snapshotId}` (بحد أقصى `900 KB` لكل نسخة)
+- **ملاحظة مهمة لبناء APK مع تسجيل دخول جوجل**: قبل تفعيل Google Sign-In على أجهزة أندرويد الفعلية، أضف بصمة `SHA-1` لمفتاح التوقيع (`masarify-release.jks`) داخل إعدادات تطبيق Android (`com.masarify.app`) في Firebase Console، ثم حدّث ملف `android/app/google-services.json`.
 
 ## كيفية تطوير المشروع وإضافة ميزات جديدة
 
@@ -52,8 +76,8 @@ lib/
 
 ### 2. تعديل قاعدة البيانات (Schema Migration)
 عند إضافة عمود أو جدول جديد في `lib/data/database/app_database.dart`:
-1. ارفع قيمة `AppDatabase.schemaVersion` (مثلاً من `1` إلى `2`).
-2. أضف كود الترقية داخل `_onUpgrade` (مثلاً `if (oldVersion < 2) { ... }`).
+1. ارفع قيمة `AppDatabase.schemaVersion` (حالياً `2`؛ مثلاً إلى `3`).
+2. أضف كود الترقية داخل `_onUpgrade` (مثلاً `if (oldVersion < 3) { ... }`).
 3. حدّث الموديل والـ repository والنسخ الاحتياطي (`toJson` / `fromJson`).
 4. أضف اختباراً في `test/sqlite_repository_test.dart`.
 
@@ -111,4 +135,3 @@ https://api.github.com/repos/awolf651419-dotcom/masarify/releases/latest
    flutter build apk --release
    ```
 3. ارفع ملفات الـ APK على GitHub Release أو رابط مباشر، وحدّث `version.json` (بالروابط وبصمات `sha256sum`) ليظهر التحديث تلقائياً داخل التطبيق.
-

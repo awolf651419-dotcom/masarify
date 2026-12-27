@@ -3,8 +3,12 @@ import 'package:masarify/data/database/app_database.dart';
 import 'package:masarify/data/models/category_model.dart';
 import 'package:masarify/data/models/expense_filter.dart';
 import 'package:masarify/data/models/expense_model.dart';
+import 'package:masarify/data/models/family_models.dart';
+import 'package:masarify/data/models/income_model.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
+import 'package:masarify/data/repositories/family_member_repository.dart';
+import 'package:masarify/data/repositories/income_repository.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -13,6 +17,8 @@ void main() {
   late AppDatabase appDb;
   late SqliteCategoryRepository categoryRepo;
   late SqliteExpenseRepository expenseRepo;
+  late SqliteIncomeRepository incomeRepo;
+  late SqliteFamilyMemberRepository familyMemberRepo;
 
   setUp(() async {
     appDb = AppDatabase(
@@ -21,6 +27,8 @@ void main() {
     );
     categoryRepo = SqliteCategoryRepository(appDb);
     expenseRepo = SqliteExpenseRepository(appDb);
+    incomeRepo = SqliteIncomeRepository(appDb);
+    familyMemberRepo = SqliteFamilyMemberRepository(appDb);
   });
 
   tearDown(() async {
@@ -173,5 +181,136 @@ void main() {
     expect(restored.length, 1);
     expect(restored.first.amount, 350);
     expect(restored.first.categoryId, other.id);
+  });
+
+  test('category reorder persists sort_order in SQLite transaction', () async {
+    final initial = await categoryRepo.getAll();
+    final ids = initial.map((c) => c.id!).toList();
+    // Move the 3rd category to index 0 and swap the first two.
+    final reorderedIds = <int>[ids[2], ids[0], ids[1], ...ids.sublist(3)];
+    await categoryRepo.reorder(reorderedIds);
+
+    final after = await categoryRepo.getAll();
+    expect(after.map((c) => c.id!).toList(), reorderedIds);
+    expect(after[0].sortOrder, 0);
+    expect(after[1].sortOrder, 1);
+    expect(after[2].sortOrder, 2);
+  });
+
+  test('v2 incomes CRUD, date filtering, and backup/restore round-trip', () async {
+    final now = DateTime(2026, 12, 26, 10, 0);
+    final salary = await incomeRepo.insert(
+      IncomeModel(
+        amount: 9000,
+        type: IncomeType.salary,
+        title: 'راتب ديسمبر',
+        date: now,
+        createdAt: now,
+        updatedAt: now,
+        memberUid: 'father-1',
+        memberName: 'الأب',
+        familyId: 'fam-1',
+        remoteId: 'rem-inc-1',
+      ),
+    );
+    final bonus = await incomeRepo.insert(
+      IncomeModel(
+        amount: 1500,
+        type: IncomeType.bonus,
+        title: 'مكافأة',
+        date: DateTime(2026, 11, 10, 9, 0),
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    expect(salary.id, isNotNull);
+    expect(bonus.id, isNotNull);
+
+    // Date range filter (December only).
+    final decOnly = await incomeRepo.getIncomes(
+      start: DateTime(2026, 12, 1),
+      end: DateTime(2027, 1, 1),
+    );
+    expect(decOnly.length, 1);
+    expect(decOnly.first.type, IncomeType.salary);
+    expect(decOnly.first.familyId, 'fam-1');
+    expect(decOnly.first.remoteId, 'rem-inc-1');
+
+    // Update
+    await incomeRepo.update(salary.copyWith(amount: 9500, title: 'راتب معدل'));
+    final updatedAll = await incomeRepo.getIncomes();
+    expect(updatedAll.firstWhere((i) => i.id == salary.id).amount, 9500);
+
+    // Backup & restore round-trip
+    final snapshot = await incomeRepo.getAllForBackup();
+    expect(snapshot.length, 2);
+
+    await incomeRepo.delete(bonus.id!);
+    expect((await incomeRepo.getIncomes()).length, 1);
+
+    await incomeRepo.restoreAll(snapshot);
+    final restored = await incomeRepo.getIncomes();
+    expect(restored.length, 2);
+    expect(restored.any((i) => i.type == IncomeType.bonus && i.amount == 1500), isTrue);
+  });
+
+  test('v2 family_members CRUD and expense family/sync columns persistence', () async {
+    final now = DateTime(2026, 12, 26, 11, 0);
+    final wife = await familyMemberRepo.insert(
+      FamilyMemberLocal(
+        name: 'سارة',
+        role: FamilyRole.wife,
+        monthlyAllowance: 4000,
+        createdAt: now,
+      ),
+    );
+    expect(wife.id, isNotNull);
+
+    final loaded = await familyMemberRepo.getAll();
+    expect(loaded.length, 1);
+    expect(loaded.first.name, 'سارة');
+    expect(loaded.first.role, FamilyRole.wife);
+    expect(loaded.first.monthlyAllowance, 4000);
+    expect(loaded.first.isLinked, isFalse);
+
+    await familyMemberRepo.update(
+      wife.copyWith(
+        remoteUid: 'wife-uid-1',
+        monthlyAllowance: 4500,
+        isLinked: true,
+      ),
+    );
+    final updated = await familyMemberRepo.getAll();
+    expect(updated.first.remoteUid, 'wife-uid-1');
+    expect(updated.first.monthlyAllowance, 4500);
+    expect(updated.first.isLinked, isTrue);
+
+    // Expense with v2 family/sync metadata columns.
+    final cats = await categoryRepo.getAll();
+    final insertedExpense = await expenseRepo.insert(
+      ExpenseModel(
+        amount: 120,
+        categoryId: cats.first.id!,
+        title: 'مشتريات',
+        date: now,
+        createdAt: now,
+        updatedAt: now,
+        memberUid: 'wife-uid-1',
+        memberName: 'سارة',
+        memberRole: 'wife',
+        familyId: 'fam-1',
+        remoteId: 'fexp-99',
+      ),
+    );
+    final fetched = await expenseRepo.getExpenses();
+    final match = fetched.firstWhere((e) => e.id == insertedExpense.id);
+    expect(match.memberUid, 'wife-uid-1');
+    expect(match.memberName, 'سارة');
+    expect(match.memberRole, 'wife');
+    expect(match.familyId, 'fam-1');
+    expect(match.remoteId, 'fexp-99');
+
+    await familyMemberRepo.delete(wife.id!);
+    expect(await familyMemberRepo.getAll(), isEmpty);
   });
 }

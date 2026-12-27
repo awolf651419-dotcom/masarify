@@ -1,12 +1,12 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:masarify/data/models/category_model.dart';
 import 'package:masarify/presentation/widgets/category_editor_sheet.dart';
 import 'package:masarify/state/categories_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-/// Screen for adding, editing, archiving, restoring, and safely deleting
-/// expense categories.
+/// Screen for adding, editing, reordering, archiving, restoring, and safely
+/// deleting expense categories.
 class CategoriesScreen extends StatelessWidget {
   const CategoriesScreen({super.key});
 
@@ -77,7 +77,6 @@ class CategoriesScreen extends StatelessWidget {
       return;
     }
 
-    // Category has linked expenses: offer Archive or Reassign & Delete.
     final fallbackCandidates =
         categoriesProvider.activeCategories.where((c) => c.id != id).toList();
     final fallback = fallbackCandidates.firstWhere(
@@ -133,118 +132,226 @@ class CategoriesScreen extends StatelessWidget {
     final active = provider.activeCategories;
     final archived = provider.archivedCategories;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-      children: <Widget>[
-        FilledButton.icon(
-          key: const Key('add_category_screen_button'),
-          onPressed: () => _addCategory(context),
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('إضافة قسم جديد'),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'الأقسام النشطة (${active.length})',
-          style: theme.textTheme.titleSmall?.copyWith(
-            color: colors.onSurfaceVariant,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 8),
-        ...active.map((cat) {
-          final count = cat.id != null ? provider.expenseCountFor(cat.id!) : 0;
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Card(
-              child: ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
+    return CustomScrollView(
+      slivers: <Widget>[
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                FilledButton.icon(
+                  key: const Key('add_category_screen_button'),
+                  onPressed: () => _addCategory(context),
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('إضافة قسم جديد'),
                 ),
-                leading: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: cat.color.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(13),
-                  ),
-                  child: Icon(cat.icon, color: cat.color, size: 22),
-                ),
-                title: Text(
-                  cat.name,
+                const SizedBox(height: 14),
+                Text(
+                  'الأقسام النشطة (${active.length})',
                   style: theme.textTheme.titleSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                subtitle: Text(
-                  count == 0 ? 'لا توجد مصروفات' : '$count عملية مصروف',
+                const SizedBox(height: 4),
+                Text(
+                  'اسحب القسم أو استخدم الأسهم لتغيير الترتيب الظاهر',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),
                 ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    IconButton(
-                      tooltip: 'تعديل',
-                      icon: const Icon(Icons.edit_outlined, size: 20),
-                      onPressed: () => _editCategory(context, cat),
-                    ),
-                    IconButton(
-                      tooltip: 'حذف أو أرشفة',
-                      icon: Icon(
-                        Icons.delete_outline_rounded,
-                        size: 20,
-                        color: colors.error,
-                      ),
-                      onPressed: () => _handleDelete(context, cat),
-                    ),
-                  ],
-                ),
-                onTap: () => _editCategory(context, cat),
-              ),
-            ),
-          );
-        }),
-        if (archived.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 12),
-          Card(
-            child: ExpansionTile(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              collapsedShape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              leading: Icon(
-                Icons.archive_outlined,
-                color: colors.onSurfaceVariant,
-              ),
-              title: Text(
-                'الأقسام المؤرشفة (${archived.length})',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              children: archived.map((cat) {
-                final id = cat.id;
-                return ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: cat.color.withValues(alpha: 0.14),
-                    child: Icon(cat.icon, color: cat.color, size: 20),
-                  ),
-                  title: Text(cat.name),
-                  trailing: TextButton.icon(
-                    onPressed: id == null
-                        ? null
-                        : () => provider.archiveCategory(id, archived: false),
-                    icon: const Icon(Icons.unarchive_outlined, size: 18),
-                    label: const Text('استعادة'),
-                  ),
-                );
-              }).toList(),
+              ],
             ),
           ),
-        ],
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverReorderableList(
+            itemCount: active.length,
+            onReorderItem: (oldIndex, newIndex) =>
+                provider.reorderCategories(oldIndex, newIndex),
+            itemBuilder: (context, index) {
+              final cat = active[index];
+              final id = cat.id;
+              final count = id != null ? provider.expenseCountFor(id) : 0;
+              final isFirst = index == 0;
+              final isLast = index == active.length - 1;
+
+              return Padding(
+                key: ValueKey<String>('reorder_cat_${id ?? cat.name}'),
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        ReorderableDragStartListener(
+                          index: index,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Icon(
+                              Icons.drag_indicator_rounded,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: cat.color.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(cat.icon, color: cat.color, size: 20),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => _editCategory(context, cat),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  cat.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  count == 0
+                                      ? 'لا توجد مصروفات'
+                                      : '$count عملية مصروف',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          key: Key('cat_up_${cat.name}'),
+                          tooltip: 'تحريك لأعلى',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          icon: const Icon(
+                            Icons.keyboard_arrow_up_rounded,
+                            size: 20,
+                          ),
+                          onPressed: (isFirst || id == null)
+                              ? null
+                              : () => provider.moveCategory(id, moveUp: true),
+                        ),
+                        IconButton(
+                          key: Key('cat_down_${cat.name}'),
+                          tooltip: 'تحريك لأسفل',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          icon: const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 20,
+                          ),
+                          onPressed: (isLast || id == null)
+                              ? null
+                              : () => provider.moveCategory(id, moveUp: false),
+                        ),
+                        IconButton(
+                          tooltip: 'تعديل',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          onPressed: () => _editCategory(context, cat),
+                        ),
+                        IconButton(
+                          tooltip: 'حذف أو أرشفة',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          icon: Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                            color: colors.error,
+                          ),
+                          onPressed: () => _handleDelete(context, cat),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        if (archived.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+            sliver: SliverToBoxAdapter(
+              child: Card(
+                child: ExpansionTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  collapsedShape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  leading: Icon(
+                    Icons.archive_outlined,
+                    color: colors.onSurfaceVariant,
+                  ),
+                  title: Text(
+                    'الأقسام المؤرشفة (${archived.length})',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  children: archived.map((cat) {
+                    final id = cat.id;
+                    return ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: cat.color.withValues(alpha: 0.14),
+                        child: Icon(cat.icon, color: cat.color, size: 20),
+                      ),
+                      title: Text(cat.name),
+                      trailing: TextButton.icon(
+                        onPressed: id == null
+                            ? null
+                            : () =>
+                                provider.archiveCategory(id, archived: false),
+                        icon: const Icon(Icons.unarchive_outlined, size: 18),
+                        label: const Text('استعادة'),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+          )
+        else
+          const SliverToBoxAdapter(child: SizedBox(height: 96)),
       ],
     );
   }

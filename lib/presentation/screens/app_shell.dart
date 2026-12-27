@@ -1,6 +1,6 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:masarify/presentation/screens/add_edit_expense_screen.dart';
 import 'package:masarify/presentation/screens/categories_screen.dart';
+import 'package:masarify/presentation/screens/family_screen.dart';
 import 'package:masarify/presentation/screens/home_screen.dart';
 import 'package:masarify/presentation/screens/reports_screen.dart';
 import 'package:masarify/presentation/screens/settings_screen.dart';
@@ -8,9 +8,11 @@ import 'package:masarify/presentation/widgets/update_dialog.dart';
 import 'package:masarify/state/expenses_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:masarify/state/update_provider.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-/// Root navigation shell with 4 Arabic tabs, quick Dark Mode toggle, and FAB.
+/// Root navigation shell with 5 Arabic tabs (Expenses, Reports, Family,
+/// Categories, Settings), quick Dark Mode toggle, and Add Expense FAB.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -25,6 +27,7 @@ class _AppShellState extends State<AppShell> {
   static const List<String> _titles = <String>[
     'مصاريفي',
     'التقارير',
+    'الأسرة',
     'الأقسام',
     'الإعدادات',
   ];
@@ -80,9 +83,10 @@ class _AppShellState extends State<AppShell> {
     final pages = <Widget>[
       const HomeScreen(),
       ReportsScreen(onCategorySelected: _jumpToCategoryExpenses),
+      const FamilyScreen(),
       const CategoriesScreen(),
       SettingsScreen(
-        onOpenCategories: () => setState(() => _currentIndex = 2),
+        onOpenCategories: () => setState(() => _currentIndex = 3),
       ),
     ];
 
@@ -134,6 +138,11 @@ class _AppShellState extends State<AppShell> {
             icon: Icon(Icons.pie_chart_outline_rounded),
             selectedIcon: Icon(Icons.pie_chart_rounded),
             label: 'التقارير',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.family_restroom_outlined),
+            selectedIcon: Icon(Icons.family_restroom_rounded),
+            label: 'الأسرة',
           ),
           NavigationDestination(
             icon: Icon(Icons.grid_view_outlined),

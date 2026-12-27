@@ -10,6 +10,10 @@ class AppSettings {
     this.currencySymbol = 'ج.م',
     this.updateManifestUrl = kDefaultUpdateManifestUrl,
     this.autoCheckUpdates = true,
+    this.fontScale = 1.0,
+    this.familyRole = 'father',
+    this.userDisplayName = '',
+    this.activeFamilyId = '',
   });
 
   final ThemeMode themeMode;
@@ -29,6 +33,18 @@ class AppSettings {
   /// Whether to check silently for updates once on app startup.
   final bool autoCheckUpdates;
 
+  /// Global app text scale multiplier (`0.85`..`1.35`).
+  final double fontScale;
+
+  /// Family role key (`'father'`, `'wife'`, `'child'`).
+  final String familyRole;
+
+  /// Display name shown inside the family group.
+  final String userDisplayName;
+
+  /// Active Firestore family group ID (empty when not joined).
+  final String activeFamilyId;
+
   AppSettings copyWith({
     ThemeMode? themeMode,
     int? monthStartDay,
@@ -36,6 +52,10 @@ class AppSettings {
     String? currencySymbol,
     String? updateManifestUrl,
     bool? autoCheckUpdates,
+    double? fontScale,
+    String? familyRole,
+    String? userDisplayName,
+    String? activeFamilyId,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -44,8 +64,21 @@ class AppSettings {
       currencySymbol: currencySymbol ?? this.currencySymbol,
       updateManifestUrl: updateManifestUrl ?? this.updateManifestUrl,
       autoCheckUpdates: autoCheckUpdates ?? this.autoCheckUpdates,
+      fontScale: (fontScale ?? this.fontScale).clamp(0.85, 1.35),
+      familyRole: familyRole ?? this.familyRole,
+      userDisplayName: userDisplayName ?? this.userDisplayName,
+      activeFamilyId: activeFamilyId ?? this.activeFamilyId,
     );
   }
+
+  Map<String, dynamic> toBackupJson() => <String, dynamic>{
+        'monthStartDay': monthStartDay,
+        'weekStartDay': weekStartDay,
+        'currencySymbol': currencySymbol,
+        'fontScale': fontScale,
+        'familyRole': familyRole,
+        'userDisplayName': userDisplayName,
+      };
 
   @override
   bool operator ==(Object other) {
@@ -56,7 +89,11 @@ class AppSettings {
         other.weekStartDay == weekStartDay &&
         other.currencySymbol == currencySymbol &&
         other.updateManifestUrl == updateManifestUrl &&
-        other.autoCheckUpdates == autoCheckUpdates;
+        other.autoCheckUpdates == autoCheckUpdates &&
+        other.fontScale == fontScale &&
+        other.familyRole == familyRole &&
+        other.userDisplayName == userDisplayName &&
+        other.activeFamilyId == activeFamilyId;
   }
 
   @override
@@ -67,5 +104,9 @@ class AppSettings {
         currencySymbol,
         updateManifestUrl,
         autoCheckUpdates,
+        fontScale,
+        familyRole,
+        userDisplayName,
+        activeFamilyId,
       );
 }

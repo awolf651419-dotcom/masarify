@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:masarify/core/utils/budget_calculator.dart';
 import 'package:masarify/core/utils/currency_formatter.dart';
 import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/data/models/expense_filter.dart';
@@ -6,9 +7,12 @@ import 'package:masarify/data/models/expense_model.dart';
 import 'package:masarify/presentation/screens/add_edit_expense_screen.dart';
 import 'package:masarify/presentation/widgets/expense_list_tile.dart';
 import 'package:masarify/presentation/widgets/filter_bottom_sheet.dart';
+import 'package:masarify/presentation/widgets/income_ledger_sheet.dart';
 import 'package:masarify/presentation/widgets/period_header.dart';
 import 'package:masarify/state/categories_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/family_provider.dart';
+import 'package:masarify/state/incomes_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:provider/provider.dart';
 
@@ -84,12 +88,25 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final expensesProvider = context.watch<ExpensesProvider>();
+    final incomesProvider = context.watch<IncomesProvider>();
+    final familyProvider = context.watch<FamilyProvider>();
     final categoriesProvider = context.watch<CategoriesProvider>();
     final settings = context.watch<SettingsProvider>();
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final filter = expensesProvider.filter;
+
+    final isFather = settings.familyRole.isFather;
+    final receivedFromFather = isFather
+        ? 0.0
+        : familyProvider.totalReceivedInRange(expensesProvider.currentRange);
+    final totalIncome = incomesProvider.totalIncome + receivedFromFather;
+    final budget = BudgetCalculator.compute(
+      totalIncome: totalIncome,
+      totalSpent: expensesProvider.totalAmount,
+      range: expensesProvider.currentRange,
+    );
 
     if (_searchController.text != filter.searchQuery &&
         filter.searchQuery.isEmpty) {
@@ -103,6 +120,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onRefresh: () async {
         await categoriesProvider.load();
         await expensesProvider.loadExpenses();
+        await incomesProvider.load();
       },
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -122,6 +140,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     currencySymbol: settings.currencySymbol,
                     isDark: isDark,
                     hasActiveFilter: filter.hasAnyCriteria,
+                    isFather: isFather,
+                    budget: budget,
+                    onManageIncome: () => IncomeLedgerSheet.show(context),
                   ),
                   const SizedBox(height: 12),
                   Row(
@@ -337,6 +358,9 @@ class _HeroSummaryCard extends StatelessWidget {
     required this.currencySymbol,
     required this.isDark,
     required this.hasActiveFilter,
+    required this.isFather,
+    required this.budget,
+    required this.onManageIncome,
   });
 
   final double total;
@@ -345,6 +369,9 @@ class _HeroSummaryCard extends StatelessWidget {
   final String currencySymbol;
   final bool isDark;
   final bool hasActiveFilter;
+  final bool isFather;
+  final BudgetSummary budget;
+  final VoidCallback onManageIncome;
 
   @override
   Widget build(BuildContext context) {
@@ -433,56 +460,169 @@ class _HeroSummaryCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              children: <Widget>[
-                const Icon(
-                  Icons.trending_up_rounded,
-                  color: Color(0xFF99F6E4),
-                  size: 18,
-                ),
-                const SizedBox(width: 8),
-                const Flexible(
-                  child: Text(
-                    'المتوسط اليومي:',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
+          if (budget.hasBudget) ...<Widget>[
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          '${isFather ? "الراتب/الرصيد" : "المصروف/الرصيد"}: ${CurrencyFormatter.format(budget.totalIncome, symbol: currencySymbol)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            color: Color(0xFFCCFBF1),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          'المتبقي: ${CurrencyFormatter.format(budget.remainingBalance, symbol: currencySymbol)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            color: budget.isOverBudget
+                                ? const Color(0xFFFECACA)
+                                : const Color(0xFFBBF7D0),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 7),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      value: (budget.spentPercentage / 100.0).clamp(0.0, 1.0),
+                      minHeight: 7,
+                      backgroundColor: Colors.white.withValues(alpha: 0.22),
+                      color: budget.isOverBudget
+                          ? const Color(0xFFFCA5A5)
+                          : const Color(0xFF5EEAD4),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'صُرف ${budget.spentPercentage.toStringAsFixed(0)}% مقابل ${budget.daysElapsedPercentage.toStringAsFixed(0)}% من الأيام (يوم ${budget.elapsedDays} من ${budget.totalDays}) · المتاح يومياً: ${CurrencyFormatter.format(budget.dailyRemainingAllowance, symbol: currencySymbol)}',
+                    style: const TextStyle(
                       fontFamily: 'Cairo',
-                      color: Color(0xFFCCFBF1),
-                      fontSize: 12.5,
+                      color: Colors.white,
+                      fontSize: 11.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Text(
-                        CurrencyFormatter.format(
-                          averagePerDay,
-                          symbol: currencySymbol,
-                        ),
-                        style: const TextStyle(
-                          fontFamily: 'Cairo',
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(
+                        Icons.trending_up_rounded,
+                        color: Color(0xFF99F6E4),
+                        size: 16,
+                      ),
+                      const SizedBox(width: 6),
+                      const Flexible(
+                        child: Text(
+                          'المتوسط:',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            color: Color(0xFFCCFBF1),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: Text(
+                              CurrencyFormatter.format(
+                                averagePerDay,
+                                symbol: currencySymbol,
+                              ),
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                color: Colors.white,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Material(
+                color: Colors.white.withValues(alpha: 0.20),
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  key: const Key('open_income_ledger_button'),
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: onManageIncome,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const Icon(
+                          Icons.add_card_rounded,
+                          color: Colors.white,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          isFather ? 'راتب / رصيد' : 'مصروف / رصيد',
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
       ),

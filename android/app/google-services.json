@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "825247939116",
+    "project_id": "cedar-arcanum-l9nlt",
+    "storage_bucket": "cedar-arcanum-l9nlt.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:825247939116:android:2f6c2195df511502602f89",
+        "android_client_info": {
+          "package_name": "com.masarify.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAHWnoYJVZBKxIoh_D1PaVC3-uLMSgKZ6U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

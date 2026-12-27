@@ -1,15 +1,18 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:masarify/core/utils/budget_calculator.dart';
 import 'package:masarify/core/utils/currency_formatter.dart';
 import 'package:masarify/data/models/period_range.dart';
 import 'package:masarify/presentation/widgets/donut_chart.dart';
 import 'package:masarify/presentation/widgets/period_header.dart';
 import 'package:masarify/presentation/widgets/trend_bar_chart.dart';
 import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/family_provider.dart';
+import 'package:masarify/state/incomes_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:provider/provider.dart';
 
-/// Reports & analytics screen with KPI cards, donut chart, trend bar chart,
-/// and interactive category breakdown.
+/// Reports & analytics screen with budget pace, KPI cards, donut chart,
+/// trend bar chart, and interactive category breakdown.
 class ReportsScreen extends StatelessWidget {
   const ReportsScreen({super.key, required this.onCategorySelected});
 
@@ -18,6 +21,8 @@ class ReportsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final expensesProvider = context.watch<ExpensesProvider>();
+    final incomesProvider = context.watch<IncomesProvider>();
+    final familyProvider = context.watch<FamilyProvider>();
     final settings = context.watch<SettingsProvider>();
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -26,6 +31,16 @@ class ReportsScreen extends StatelessWidget {
     final breakdown = expensesProvider.categoryBreakdown;
     final trendBuckets = expensesProvider.trendBuckets;
     final highest = expensesProvider.highestExpense;
+
+    final receivedFromFather = settings.familyRole.isFather
+        ? 0.0
+        : familyProvider.totalReceivedInRange(expensesProvider.currentRange);
+    final totalIncome = incomesProvider.totalIncome + receivedFromFather;
+    final budget = BudgetCalculator.compute(
+      totalIncome: totalIncome,
+      totalSpent: expensesProvider.totalAmount,
+      range: expensesProvider.currentRange,
+    );
 
     final trendTitle = switch (expensesProvider.periodType) {
       PeriodType.daily => 'توزيع المصروفات خلال اليوم',
@@ -39,6 +54,82 @@ class ReportsScreen extends StatelessWidget {
       children: <Widget>[
         const PeriodHeader(),
         const SizedBox(height: 12),
+        if (budget.hasBudget) ...<Widget>[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          'ملخص الرصيد ونسبة الصرف على الأيام',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(
+                          budget.paceStatus.labelAr,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          'الرصيد الكلي: ${CurrencyFormatter.format(budget.totalIncome, symbol: currency)}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          'المتبقي: ${CurrencyFormatter.format(budget.remainingBalance, symbol: currency)}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: budget.isOverBudget
+                                ? colors.error
+                                : const Color(0xFF16A34A),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      value: (budget.spentPercentage / 100.0).clamp(0.0, 1.0),
+                      minHeight: 8,
+                      color: budget.isOverBudget
+                          ? colors.error
+                          : colors.primary,
+                      backgroundColor: colors.surfaceContainerHighest,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'صُرف ${budget.spentPercentage.toStringAsFixed(0)}% مقابل ${budget.daysElapsedPercentage.toStringAsFixed(0)}% من الأيام (يوم ${budget.elapsedDays} من ${budget.totalDays}) · المتاح يومياً: ${CurrencyFormatter.format(budget.dailyRemainingAllowance, symbol: currency)}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         // KPI Grid
         Row(
           children: <Widget>[
