@@ -52,6 +52,12 @@ class CategoryPresets {
     'work': Icons.work_rounded,
     'baby': Icons.child_care_rounded,
     'tech': Icons.devices_rounded,
+    'bank': Icons.account_balance_rounded,
+    'family': Icons.family_restroom_rounded,
+    'group': Icons.groups_rounded,
+    'investment': Icons.trending_up_rounded,
+    'swap': Icons.swap_vert_rounded,
+    'credit_card': Icons.credit_card_rounded,
     'more': Icons.more_horiz_rounded,
   };
 

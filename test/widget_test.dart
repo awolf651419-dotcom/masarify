@@ -6,13 +6,16 @@ import 'package:masarify/core/update/update_models.dart';
 import 'package:masarify/core/update/update_platform_bridge.dart';
 import 'package:masarify/data/cloud/cloud_backend_service.dart';
 import 'package:masarify/data/models/app_settings.dart';
+import 'package:masarify/data/models/balance_models.dart';
 import 'package:masarify/data/models/expense_model.dart';
 import 'package:masarify/data/models/family_models.dart';
+import 'package:masarify/data/repositories/balance_repository.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
 import 'package:masarify/data/repositories/family_member_repository.dart';
 import 'package:masarify/data/repositories/income_repository.dart';
 import 'package:masarify/data/repositories/settings_repository.dart';
+import 'package:masarify/presentation/screens/daily_balance_screen.dart';
 import 'package:masarify/presentation/screens/member_detail_screen.dart';
 import 'package:masarify/presentation/screens/settings_screen.dart';
 
@@ -22,6 +25,7 @@ Widget _buildTestApp({
   InMemoryCategoryRepository? categoryRepoOverride,
   InMemoryIncomeRepository? incomeRepoOverride,
   InMemoryFamilyMemberRepository? familyMemberRepoOverride,
+  InMemoryBalanceRepository? balanceRepoOverride,
   InMemoryCloudBackendService? cloudServiceOverride,
   AppUpdateService? updateService,
 }) {
@@ -47,6 +51,7 @@ Widget _buildTestApp({
     incomeRepository: incomeRepoOverride ?? InMemoryIncomeRepository(),
     familyMemberRepository:
         familyMemberRepoOverride ?? InMemoryFamilyMemberRepository(),
+    balanceRepository: balanceRepoOverride ?? InMemoryBalanceRepository(),
     cloudService: cloudServiceOverride ?? InMemoryCloudBackendService(),
     updateService: updateService,
     clock: () => fixedNow ?? DateTime.now(),
@@ -147,8 +152,8 @@ void main() {
       await tester.tap(find.text('شهري'));
       await tester.pumpAndSettle();
 
-      // 5. Add a custom category from Categories tab
-      await tester.tap(find.text('الأقسام'));
+      // 5. Add a custom category via AppBar Categories shortcut
+      await tester.tap(find.byKey(const Key('appbar_categories_button')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('add_category_screen_button')));
       await tester.pumpAndSettle();
@@ -159,6 +164,8 @@ void main() {
       await tester.tap(find.byKey(const Key('save_category_button')));
       await tester.pumpAndSettle();
       expect(find.text('صيدلية'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
 
       // 6. Change month start day in Settings to 25
       await tester.tap(find.text('الإعدادات'));
@@ -305,9 +312,9 @@ void main() {
 
       for (final tabLabel in <String>[
         'المصروفات',
+        'الرصيد',
         'التقارير',
         'الأسرة',
-        'الأقسام',
         'الإعدادات',
       ]) {
         await tester.tap(find.text(tabLabel).last);
@@ -317,6 +324,21 @@ void main() {
           isNull,
           reason: 'Unexpected overflow/exception on tab $tabLabel at 1.30x font scale',
         );
+        if (tabLabel == 'الرصيد') {
+          for (final subKey in <String>[
+            'balance_subtab_record',
+            'balance_subtab_charts',
+            'balance_subtab_accounts',
+          ]) {
+            await tester.tap(find.byKey(Key(subKey)));
+            await tester.pumpAndSettle();
+            expect(
+              tester.takeException(),
+              isNull,
+              reason: 'Unexpected overflow/exception on DailyBalance subtab $subKey at 1.30x',
+            );
+          }
+        }
       }
     },
   );
@@ -341,7 +363,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('الأقسام'));
+      await tester.tap(find.byKey(const Key('appbar_categories_button')));
       await tester.pumpAndSettle();
 
       expect(
@@ -605,6 +627,191 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('فاتورة كهرباء'), findsOneWidget);
       expect(find.text('320 ج.م'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'daily balance tab: signed point balance, credit card debt calculation, save, reorder/add account, and same-week charts',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final fixedNow = DateTime(2026, 12, 12);
+      final seededSnapshots = <DailyBalanceSnapshot>[
+        DailyBalanceSnapshot(
+          dateKey: '2026-10-10',
+          date: DateTime(2026, 10, 10),
+          createdAt: DateTime(2026, 10, 10),
+          updatedAt: DateTime(2026, 10, 10),
+          entries: const <DailyBalanceEntry>[
+            DailyBalanceEntry(
+              accountId: 1,
+              accountNameSnapshot: 'حساب البنك الأهلي',
+              kindSnapshot: BalanceAccountKind.asset,
+              amount: 12000,
+            ),
+            DailyBalanceEntry(
+              accountId: 11,
+              accountNameSnapshot: 'فيزا المشتريات (المتاح للشراء)',
+              kindSnapshot: BalanceAccountKind.creditCard,
+              amount: 46000,
+              creditLimitSnapshot: 50000,
+            ),
+          ],
+        ),
+        DailyBalanceSnapshot(
+          dateKey: '2026-11-11',
+          date: DateTime(2026, 11, 11),
+          createdAt: DateTime(2026, 11, 11),
+          updatedAt: DateTime(2026, 11, 11),
+          entries: const <DailyBalanceEntry>[
+            DailyBalanceEntry(
+              accountId: 1,
+              accountNameSnapshot: 'حساب البنك الأهلي',
+              kindSnapshot: BalanceAccountKind.asset,
+              amount: 18000,
+            ),
+            DailyBalanceEntry(
+              accountId: 11,
+              accountNameSnapshot: 'فيزا المشتريات (المتاح للشراء)',
+              kindSnapshot: BalanceAccountKind.creditCard,
+              amount: 45000,
+              creditLimitSnapshot: 50000,
+            ),
+          ],
+        ),
+      ];
+      final balanceRepo = InMemoryBalanceRepository(
+        initialSnapshots: seededSnapshots,
+      );
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          fixedNow: fixedNow,
+          balanceRepoOverride: balanceRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('الرصيد'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DailyBalanceScreen), findsOneWidget);
+
+      final recordListScroll = find.descendant(
+        of: find.byType(DailyBalanceScreen),
+        matching: find.byType(Scrollable),
+      );
+
+      // Bank account (id 1) = 10000
+      await tester.enterText(
+        find.byKey(const Key('balance_amount_field_1')),
+        '10000',
+      );
+      await tester.pump();
+
+      // Scroll to رصيد النقطة (id 10), toggle negative sign, enter 500 (-500)
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('toggle_sign_account_10')),
+        250,
+        scrollable: recordListScroll.first,
+      );
+      await tester.tap(find.byKey(const Key('toggle_sign_account_10')));
+      await tester.enterText(
+        find.byKey(const Key('balance_amount_field_10')),
+        '500',
+      );
+      await tester.pump();
+
+      // Scroll to فيزا المشتريات (id 11), set limit=50000 and available=42000 -> debt=8000
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('card_available_field_11')),
+        250,
+        scrollable: recordListScroll.first,
+      );
+      await tester.enterText(
+        find.byKey(const Key('card_limit_field_11')),
+        '50000',
+      );
+      await tester.enterText(
+        find.byKey(const Key('card_available_field_11')),
+        '42000',
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('card_debt_box_11')),
+          matching: find.text('8,000 ج.م'),
+        ),
+        findsOneWidget,
+      );
+
+      // Scroll to save button & save
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('save_daily_balance_button')),
+        250,
+        scrollable: recordListScroll.first,
+      );
+      await tester.tap(find.byKey(const Key('save_daily_balance_button')));
+      await tester.pumpAndSettle();
+
+      // Verify saved snapshot totals in repo (withoutCard = 10000 - 500 = 9500, debt = 8000, net = 1500)
+      final saved = await balanceRepo.getSnapshotByDateKey('2026-12-12');
+      expect(saved, isNotNull);
+      expect(saved!.totalWithoutCreditCard, 9500);
+      expect(saved.totalCreditCardDebt, 8000);
+      expect(saved.finalNetTotal, 1500);
+
+      // Jump to Charts & verify Daily Line + Same Week Comparison + Distribution
+      await tester.tap(find.byKey(const Key('balance_subtab_charts')));
+      await tester.pumpAndSettle();
+      expect(find.text('مخطط الرصيد على الأيام'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('نفس الأسبوع'));
+      await tester.pumpAndSettle();
+      expect(find.text('تقييم نفس الأسبوع في أشهر مختلفة'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('compare_week_2')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('التوزيع'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('توزيع الأرصدة'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Jump to Accounts sub-tab, reorder, and add a new account
+      await tester.tap(find.byKey(const Key('balance_subtab_accounts')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('balance_acc_down_حساب البنك الأهلي')));
+      await tester.pumpAndSettle();
+      final afterReorder = await balanceRepo.getAccounts();
+      expect(afterReorder[0].name, 'حساب بنك القاهرة');
+      expect(afterReorder[1].name, 'حساب البنك الأهلي');
+
+      await tester.tap(find.byKey(const Key('add_balance_account_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('balance_account_name_field')),
+        'ذهب',
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('save_balance_account_button')),
+      );
+      await tester.tap(find.byKey(const Key('save_balance_account_button')));
+      await tester.pumpAndSettle();
+
+      final accountsScroll = find.descendant(
+        of: find.byKey(const ValueKey<String>('balance_accounts_view')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('ذهب'),
+        250,
+        scrollable: accountsScroll.first,
+      );
+      expect(find.text('ذهب'), findsOneWidget);
     },
   );
 }

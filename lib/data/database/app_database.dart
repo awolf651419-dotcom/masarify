@@ -1,3 +1,4 @@
+import 'package:masarify/core/constants/balance_presets.dart';
 import 'package:masarify/core/constants/category_presets.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -5,7 +6,8 @@ import 'package:sqflite/sqflite.dart';
 /// Centralized SQLite database manager for Masarify.
 ///
 /// Schema v2 adds `incomes`, `family_members`, and optional family/sync columns
-/// on `expenses` while migrating existing v1 databases seamlessly.
+/// on `expenses`. Schema v3 adds `balance_accounts`, `daily_balance_snapshots`,
+/// and `daily_balance_entries` with 11 default daily balance accounts.
 class AppDatabase {
   AppDatabase({
     this._factory,
@@ -13,12 +15,15 @@ class AppDatabase {
   });
 
   static const String databaseName = 'masarify.db';
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
 
   static const String categoriesTable = 'categories';
   static const String expensesTable = 'expenses';
   static const String incomesTable = 'incomes';
   static const String familyMembersTable = 'family_members';
+  static const String balanceAccountsTable = 'balance_accounts';
+  static const String dailyBalanceSnapshotsTable = 'daily_balance_snapshots';
+  static const String dailyBalanceEntriesTable = 'daily_balance_entries';
 
   final DatabaseFactory? _factory;
   final String? _pathOverride;
@@ -88,6 +93,7 @@ class AppDatabase {
     );
 
     await _createIncomesAndFamilyTables(db);
+    await _createBalanceTables(db);
 
     final batch = db.batch();
     for (var i = 0; i < CategoryPresets.defaultCategories.length; i++) {
@@ -102,6 +108,8 @@ class AppDatabase {
       });
     }
     await batch.commit(noResult: true);
+
+    await _seedDefaultBalanceAccounts(db);
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -112,6 +120,10 @@ class AppDatabase {
       await _addColumnIfMissing(db, expensesTable, 'family_id', 'TEXT');
       await _addColumnIfMissing(db, expensesTable, 'remote_id', 'TEXT');
       await _createIncomesAndFamilyTables(db);
+    }
+    if (oldVersion < 3) {
+      await _createBalanceTables(db);
+      await _seedDefaultBalanceAccounts(db);
     }
   }
 
@@ -147,6 +159,75 @@ class AppDatabase {
         created_at INTEGER NOT NULL
       )
     ''');
+  }
+
+  Future<void> _createBalanceTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $balanceAccountsTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        kind_key TEXT NOT NULL,
+        icon_key TEXT NOT NULL,
+        color_value INTEGER NOT NULL,
+        credit_limit REAL NOT NULL DEFAULT 0,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        is_archived INTEGER NOT NULL DEFAULT 0,
+        is_default INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $dailyBalanceSnapshotsTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date_key TEXT NOT NULL UNIQUE,
+        date INTEGER NOT NULL,
+        note TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_balance_snapshots_date ON $dailyBalanceSnapshotsTable(date)',
+    );
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $dailyBalanceEntriesTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        snapshot_id INTEGER NOT NULL REFERENCES $dailyBalanceSnapshotsTable(id) ON DELETE CASCADE,
+        account_id INTEGER NOT NULL,
+        account_name_snapshot TEXT NOT NULL,
+        kind_snapshot TEXT NOT NULL,
+        amount REAL NOT NULL,
+        credit_limit_snapshot REAL NOT NULL DEFAULT 0
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_balance_entries_snapshot ON $dailyBalanceEntriesTable(snapshot_id)',
+    );
+  }
+
+  Future<void> _seedDefaultBalanceAccounts(Database db) async {
+    final existing = await db.rawQuery(
+      'SELECT COUNT(*) AS cnt FROM $balanceAccountsTable',
+    );
+    final count = Sqflite.firstIntValue(existing) ?? 0;
+    if (count > 0) return;
+
+    final batch = db.batch();
+    for (var i = 0; i < BalancePresets.defaultAccounts.length; i++) {
+      final seed = BalancePresets.defaultAccounts[i];
+      batch.insert(balanceAccountsTable, <String, Object?>{
+        'name': seed.name,
+        'kind_key': seed.kind.key,
+        'icon_key': seed.iconKey,
+        'color_value': seed.colorValue,
+        'credit_limit': seed.creditLimit,
+        'sort_order': i,
+        'is_archived': 0,
+        'is_default': 1,
+      });
+    }
+    await batch.commit(noResult: true);
   }
 
   Future<void> _addColumnIfMissing(

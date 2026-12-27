@@ -4,6 +4,7 @@ import 'package:masarify/core/update/update_models.dart';
 import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/data/models/period_range.dart';
 import 'package:masarify/presentation/widgets/update_dialog.dart';
+import 'package:masarify/state/balance_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
 import 'package:masarify/state/family_provider.dart';
 import 'package:masarify/state/incomes_provider.dart';
@@ -181,12 +182,17 @@ class SettingsScreen extends StatelessWidget {
 
   Future<void> _exportBackup(BuildContext context) async {
     final expenses = context.read<ExpensesProvider>();
-    final incomes = await context.read<IncomesProvider>().getAllForBackup();
-    if (!context.mounted) return;
+    final incomesProvider = context.read<IncomesProvider>();
+    final balanceProvider = context.read<BalanceProvider>();
     final settings = context.read<SettingsProvider>().settings;
+    final incomes = await incomesProvider.getAllForBackup();
+    final balanceData = await balanceProvider.getAllForBackup();
+    if (!context.mounted) return;
     final json = await expenses.exportBackupJson(
       incomes: incomes,
       settingsJson: settings.toBackupJson(),
+      balanceAccounts: balanceData.accounts,
+      balanceSnapshots: balanceData.snapshots,
     );
     await Clipboard.setData(ClipboardData(text: json));
     if (!context.mounted) return;
@@ -201,6 +207,7 @@ class SettingsScreen extends StatelessWidget {
     final familyProvider = context.read<FamilyProvider>();
     final expensesProvider = context.read<ExpensesProvider>();
     final incomesProvider = context.read<IncomesProvider>();
+    final balanceProvider = context.read<BalanceProvider>();
     final settingsProvider = context.read<SettingsProvider>();
 
     if (!familyProvider.isSignedIn) {
@@ -209,9 +216,12 @@ class SettingsScreen extends StatelessWidget {
     }
 
     final incomes = await incomesProvider.getAllForBackup();
+    final balanceData = await balanceProvider.getAllForBackup();
     final bundle = await expensesProvider.exportBackupBundle(
       incomes: incomes,
       settingsJson: settingsProvider.settings.toBackupJson(),
+      balanceAccounts: balanceData.accounts,
+      balanceSnapshots: balanceData.snapshots,
     );
     final label =
         'نسخة ${DatePeriodCalculator.formatShortDate(DateTime.now())}';
@@ -227,7 +237,7 @@ class SettingsScreen extends StatelessWidget {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'تم حفظ النسخة الاحتياطية على جوجل (${bundle.categoriesCount} قسم، ${bundle.expensesCount} مصروف، ${bundle.incomesCount} دخل)',
+            'تم حفظ النسخة الاحتياطية على جوجل (${bundle.categoriesCount} قسم، ${bundle.expensesCount} مصروف، ${bundle.incomesCount} دخل، ${balanceData.snapshots.length} يوم رصيد)',
           ),
         ),
       );
@@ -264,11 +274,13 @@ class SettingsScreen extends StatelessWidget {
 
     try {
       final incomesProvider = context.read<IncomesProvider>();
+      final balanceProvider = context.read<BalanceProvider>();
       final settingsProvider = context.read<SettingsProvider>();
       final result = await context.read<ExpensesProvider>().importBackupJson(
             rawJson,
             onRestoreIncomes: incomesProvider.restoreAll,
             onRestoreSettings: settingsProvider.applyBackupSettings,
+            onRestoreBalance: balanceProvider.restoreAll,
           );
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1187,6 +1199,8 @@ class _CloudBackupsSheet extends StatelessWidget {
                               if (confirmed != true || !context.mounted) return;
                               final incomesProvider =
                                   context.read<IncomesProvider>();
+                              final balanceProvider =
+                                  context.read<BalanceProvider>();
                               final settingsProvider =
                                   context.read<SettingsProvider>();
                               final result = await context
@@ -1197,6 +1211,8 @@ class _CloudBackupsSheet extends StatelessWidget {
                                         incomesProvider.restoreAll,
                                     onRestoreSettings:
                                         settingsProvider.applyBackupSettings,
+                                    onRestoreBalance:
+                                        balanceProvider.restoreAll,
                                   );
                               if (!context.mounted) return;
                               Navigator.of(context).pop();

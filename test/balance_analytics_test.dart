@@ -1,0 +1,260 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:masarify/core/utils/balance_analytics.dart';
+import 'package:masarify/data/models/balance_models.dart';
+
+DailyBalanceSnapshot _snap({
+  required DateTime date,
+  required double bank,
+  required double point,
+  required double cardAvailable,
+  required double cardLimit,
+}) {
+  return DailyBalanceSnapshot(
+    dateKey: DailyBalanceSnapshot.formatDateKey(date),
+    date: DateTime(date.year, date.month, date.day),
+    createdAt: date,
+    updatedAt: date,
+    entries: <DailyBalanceEntry>[
+      DailyBalanceEntry(
+        accountId: 1,
+        accountNameSnapshot: 'حساب البنك الأهلي',
+        kindSnapshot: BalanceAccountKind.asset,
+        amount: bank,
+      ),
+      DailyBalanceEntry(
+        accountId: 10,
+        accountNameSnapshot: 'رصيد النقطة',
+        kindSnapshot: BalanceAccountKind.signedAsset,
+        amount: point,
+      ),
+      DailyBalanceEntry(
+        accountId: 11,
+        accountNameSnapshot: 'فيزا المشتريات',
+        kindSnapshot: BalanceAccountKind.creditCard,
+        amount: cardAvailable,
+        creditLimitSnapshot: cardLimit,
+      ),
+    ],
+  );
+}
+
+void main() {
+  group('DailyBalanceSnapshot & credit card debt math', () {
+    test('calculates debt accurately and clamps at zero when limit is 0 or available >= limit', () {
+      final normalCard = DailyBalanceEntry(
+        accountId: 11,
+        accountNameSnapshot: 'فيزا',
+        kindSnapshot: BalanceAccountKind.creditCard,
+        amount: 42000,
+        creditLimitSnapshot: 50000,
+      );
+      expect(normalCard.creditCardDebt, 8000);
+      expect(normalCard.creditUtilizationRatio, closeTo(0.16, 0.001));
+
+      final overLimitAvailable = normalCard.copyWith(amount: 52000);
+      expect(overLimitAvailable.creditCardDebt, 0);
+      expect(overLimitAvailable.creditUtilizationRatio, 0);
+
+      final zeroLimit = normalCard.copyWith(creditLimitSnapshot: 0);
+      expect(zeroLimit.creditCardDebt, 0);
+      expect(zeroLimit.creditUtilizationRatio, 0);
+    });
+
+    test('computes totalWithoutCreditCard with positive and negative signed assets and finalNetTotal', () {
+      final positivePoint = _snap(
+        date: DateTime(2026, 12, 1),
+        bank: 30000,
+        point: 1500,
+        cardAvailable: 40000,
+        cardLimit: 50000,
+      );
+      expect(positivePoint.totalWithoutCreditCard, 31500);
+      expect(positivePoint.totalCreditCardDebt, 10000);
+      expect(positivePoint.finalNetTotal, 21500);
+
+      final negativePoint = _snap(
+        date: DateTime(2026, 12, 2),
+        bank: 30000,
+        point: -2000,
+        cardAvailable: 45000,
+        cardLimit: 50000,
+      );
+      expect(negativePoint.totalWithoutCreditCard, 28000);
+      expect(negativePoint.totalCreditCardDebt, 5000);
+      expect(negativePoint.finalNetTotal, 23000);
+    });
+  });
+
+  group('BalanceAnalytics filtering, series, same-week comparison & insights', () {
+    final samples = <DailyBalanceSnapshot>[
+      _snap(date: DateTime(2026, 9, 10), bank: 10000, point: 0, cardAvailable: 48000, cardLimit: 50000), // net 8000
+      _snap(date: DateTime(2026, 10, 9), bank: 14000, point: 0, cardAvailable: 46000, cardLimit: 50000), // net 10000
+      _snap(date: DateTime(2026, 10, 12), bank: 16000, point: 0, cardAvailable: 46000, cardLimit: 50000), // net 12000
+      _snap(date: DateTime(2026, 11, 11), bank: 20000, point: -500, cardAvailable: 45500, cardLimit: 50000), // net 15000
+      _snap(date: DateTime(2026, 12, 1), bank: 21000, point: 0, cardAvailable: 45000, cardLimit: 50000), // net 16000
+      _snap(date: DateTime(2026, 12, 10), bank: 25000, point: 0, cardAvailable: 45000, cardLimit: 50000), // net 20000
+      _snap(date: DateTime(2026, 12, 25), bank: 27000, point: -1000, cardAvailable: 46000, cardLimit: 50000), // net 22000
+      _snap(date: DateTime(2026, 12, 26), bank: 28000, point: 0, cardAvailable: 47000, cardLimit: 50000), // net 25000
+    ];
+
+    test('filterSnapshotsByRange supports single, 3m, 6m, 12m, and custom months', () {
+      const dec = MonthKey(2026, 12);
+      final single = BalanceAnalytics.filterSnapshotsByRange(
+        samples,
+        preset: BalanceRangePreset.singleMonth,
+        activeMonth: dec,
+      );
+      expect(single.length, 4);
+
+      final last3 = BalanceAnalytics.filterSnapshotsByRange(
+        samples,
+        preset: BalanceRangePreset.last3Months,
+        activeMonth: dec,
+        referenceNow: DateTime(2026, 12, 1),
+      );
+      expect(last3.length, 7); // Oct, Nov, Dec (excludes Sep)
+
+      final custom = BalanceAnalytics.filterSnapshotsByRange(
+        samples,
+        preset: BalanceRangePreset.customMonths,
+        activeMonth: dec,
+        customMonths: <MonthKey>{const MonthKey(2026, 9), const MonthKey(2026, 12)},
+      );
+      expect(custom.length, 5);
+    });
+
+    test('buildDailySeries computes deltas and dual-line secondary overlay', () {
+      final dec = BalanceAnalytics.filterSnapshotsByRange(
+        samples,
+        preset: BalanceRangePreset.singleMonth,
+        activeMonth: const MonthKey(2026, 12),
+      );
+      final series = BalanceAnalytics.buildDailySeries(
+        dec,
+        metric: BalanceChartMetric.finalNet,
+        includeWithoutCardOverlay: true,
+      );
+      expect(series.length, 4);
+      expect(series[0].deltaFromPrevious, isNull);
+      expect(series[0].primaryValue, 16000);
+      expect(series[0].secondaryValue, 21000); // without credit card
+      expect(series[1].deltaFromPrevious, 4000);
+      expect(series[3].primaryValue, 25000);
+    });
+
+    test('buildSameWeekComparison evaluates Week 2 across Sep..Dec with aggregations and MoM %', () {
+      final months = const <MonthKey>[
+        MonthKey(2026, 9),
+        MonthKey(2026, 10),
+        MonthKey(2026, 11),
+        MonthKey(2026, 12),
+      ];
+      final avgPoints = BalanceAnalytics.buildSameWeekComparison(
+        samples,
+        weekOfMonth: 2, // days 8..14
+        months: months,
+        metric: BalanceChartMetric.finalNet,
+        aggregation: WeekAggregation.average,
+      );
+      expect(avgPoints.length, 4);
+      expect(avgPoints[0].value, 8000);
+      expect(avgPoints[0].deltaFromPrevMonth, isNull);
+
+      expect(avgPoints[1].recordedDays, 2);
+      expect(avgPoints[1].average, 11000); // (10000 + 12000)/2
+      expect(avgPoints[1].closing, 12000);
+      expect(avgPoints[1].minVal, 10000);
+      expect(avgPoints[1].maxVal, 12000);
+      expect(avgPoints[1].deltaFromPrevMonth, 3000);
+      expect(avgPoints[1].deltaPercent, closeTo(37.5, 0.01));
+
+      expect(avgPoints[2].value, 15000);
+      expect(avgPoints[3].value, 20000);
+
+      final closingPoints = BalanceAnalytics.buildSameWeekComparison(
+        samples,
+        weekOfMonth: 2,
+        months: months,
+        metric: BalanceChartMetric.finalNet,
+        aggregation: WeekAggregation.closing,
+      );
+      expect(closingPoints[1].value, 12000);
+
+      final maxPoints = BalanceAnalytics.buildSameWeekComparison(
+        samples,
+        weekOfMonth: 2,
+        months: months,
+        metric: BalanceChartMetric.finalNet,
+        aggregation: WeekAggregation.max,
+      );
+      expect(maxPoints[1].value, 12000);
+
+      final minPoints = BalanceAnalytics.buildSameWeekComparison(
+        samples,
+        weekOfMonth: 2,
+        months: months,
+        metric: BalanceChartMetric.finalNet,
+        aggregation: WeekAggregation.min,
+      );
+      expect(minPoints[1].value, 10000);
+    });
+
+    test('computeInsights calculates change, peak, trough, average, and streak', () {
+      final dec = BalanceAnalytics.filterSnapshotsByRange(
+        samples,
+        preset: BalanceRangePreset.singleMonth,
+        activeMonth: const MonthKey(2026, 12),
+      );
+      final series = BalanceAnalytics.buildDailySeries(
+        dec,
+        metric: BalanceChartMetric.finalNet,
+      );
+      final insights = BalanceAnalytics.computeInsights(
+        series,
+        samples,
+        now: DateTime(2026, 12, 26),
+      );
+      expect(insights.recordedDays, 4);
+      expect(insights.latestValue, 25000);
+      expect(insights.periodChange, 9000);
+      expect(insights.periodChangePercent, closeTo(56.25, 0.01));
+      expect(insights.maxValue, 25000);
+      expect(insights.minValue, 16000);
+      expect(insights.averageValue, closeTo((16000 + 20000 + 22000 + 25000) / 4, 0.01));
+      expect(insights.currentStreakDays, 2); // Dec 25 & Dec 26
+    });
+
+    test('buildAllocation calculates positive asset shares and includes credit card debt', () {
+      final accounts = <BalanceAccount>[
+        const BalanceAccount(
+          id: 1,
+          name: 'حساب البنك الأهلي',
+          kind: BalanceAccountKind.asset,
+          iconKey: 'bank',
+          colorValue: 0xFF16A34A,
+        ),
+        const BalanceAccount(
+          id: 10,
+          name: 'رصيد النقطة',
+          kind: BalanceAccountKind.signedAsset,
+          iconKey: 'swap',
+          colorValue: 0xFF0891B2,
+        ),
+        const BalanceAccount(
+          id: 11,
+          name: 'فيزا المشتريات',
+          kind: BalanceAccountKind.creditCard,
+          iconKey: 'credit_card',
+          colorValue: 0xFFD97706,
+          creditLimit: 50000,
+        ),
+      ];
+      final items = BalanceAnalytics.buildAllocation(samples[6], accounts);
+      expect(items.length, 3);
+      final bank = items.firstWhere((i) => i.accountId == 1);
+      final card = items.firstWhere((i) => i.accountId == 11);
+      expect(bank.sharePercent, closeTo(100.0, 0.01));
+      expect(card.debt, 4000);
+    });
+  });
+}

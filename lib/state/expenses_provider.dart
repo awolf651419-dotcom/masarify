@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:masarify/core/utils/date_period_calculator.dart';
+import 'package:masarify/data/models/balance_models.dart';
 import 'package:masarify/data/models/category_model.dart';
 import 'package:masarify/data/models/expense_filter.dart';
 import 'package:masarify/data/models/expense_model.dart';
@@ -479,7 +480,8 @@ class ExpensesProvider extends ChangeNotifier {
     onExpensesChanged?.call();
   }
 
-  /// Builds a full backup v2 payload including optional incomes and settings.
+  /// Builds a full backup v3 payload including optional incomes, settings,
+  /// balance accounts, and daily balance snapshots.
   Future<({
     String json,
     int categoriesCount,
@@ -488,15 +490,19 @@ class ExpensesProvider extends ChangeNotifier {
   })> exportBackupBundle({
     List<IncomeModel> incomes = const <IncomeModel>[],
     Map<String, dynamic>? settingsJson,
+    List<BalanceAccount> balanceAccounts = const <BalanceAccount>[],
+    List<DailyBalanceSnapshot> balanceSnapshots = const <DailyBalanceSnapshot>[],
   }) async {
     final data = await _repository.getAllForBackup();
     final payload = <String, dynamic>{
       'app': 'masarify',
-      'version': 2,
+      'version': 3,
       'exportedAt': _clock().toIso8601String(),
       'categories': data.categories.map((c) => c.toJson()).toList(),
       'expenses': data.expenses.map((e) => e.toJson()).toList(),
       'incomes': incomes.map((i) => i.toJson()).toList(),
+      'balanceAccounts': balanceAccounts.map((a) => a.toJson()).toList(),
+      'balanceSnapshots': balanceSnapshots.map((s) => s.toJson()).toList(),
       'settings': ?settingsJson,
     };
     return (
@@ -507,19 +513,23 @@ class ExpensesProvider extends ChangeNotifier {
     );
   }
 
-  /// Exports all categories and expenses (and optional incomes/settings) as JSON.
+  /// Exports all categories, expenses, optional incomes/settings, and daily balances as JSON.
   Future<String> exportBackupJson({
     List<IncomeModel> incomes = const <IncomeModel>[],
     Map<String, dynamic>? settingsJson,
+    List<BalanceAccount> balanceAccounts = const <BalanceAccount>[],
+    List<DailyBalanceSnapshot> balanceSnapshots = const <DailyBalanceSnapshot>[],
   }) async {
     final bundle = await exportBackupBundle(
       incomes: incomes,
       settingsJson: settingsJson,
+      balanceAccounts: balanceAccounts,
+      balanceSnapshots: balanceSnapshots,
     );
     return bundle.json;
   }
 
-  /// Validates and restores a v1 or v2 JSON backup.
+  /// Validates and restores a v1, v2, or v3 JSON backup.
   Future<({
     int categoriesCount,
     int expensesCount,
@@ -528,6 +538,10 @@ class ExpensesProvider extends ChangeNotifier {
     String rawJson, {
     Future<void> Function(List<IncomeModel> incomes)? onRestoreIncomes,
     Future<void> Function(Map<String, dynamic> settingsJson)? onRestoreSettings,
+    Future<void> Function(
+      List<BalanceAccount> accounts,
+      List<DailyBalanceSnapshot> snapshots,
+    )? onRestoreBalance,
   }) async {
     final decoded = jsonDecode(rawJson);
     if (decoded is! Map<String, dynamic>) {
@@ -561,9 +575,29 @@ class ExpensesProvider extends ChangeNotifier {
             .toList()
         : <IncomeModel>[];
 
+    final rawBalanceAccounts = decoded['balanceAccounts'];
+    final rawBalanceSnapshots = decoded['balanceSnapshots'];
+    final balanceAccounts = rawBalanceAccounts is List
+        ? rawBalanceAccounts
+            .whereType<Map<String, dynamic>>()
+            .map(BalanceAccount.fromJson)
+            .toList()
+        : <BalanceAccount>[];
+    final balanceSnapshots = rawBalanceSnapshots is List
+        ? rawBalanceSnapshots
+            .whereType<Map<String, dynamic>>()
+            .map(DailyBalanceSnapshot.fromJson)
+            .toList()
+        : <DailyBalanceSnapshot>[];
+
     await _repository.restoreFromBackup(categories, expenses);
     if (onRestoreIncomes != null && rawIncomes is List) {
       await onRestoreIncomes(incomes);
+    }
+    if (onRestoreBalance != null &&
+        rawBalanceAccounts is List &&
+        balanceAccounts.isNotEmpty) {
+      await onRestoreBalance(balanceAccounts, balanceSnapshots);
     }
     final rawSettings = decoded['settings'];
     if (onRestoreSettings != null && rawSettings is Map<String, dynamic>) {

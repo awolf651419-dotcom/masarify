@@ -5,12 +5,14 @@ import 'package:flutter_localizations/flutter_localizations.dart'
 import 'package:masarify/core/theme/app_theme.dart';
 import 'package:masarify/core/update/app_update_service.dart';
 import 'package:masarify/data/cloud/cloud_backend_service.dart';
+import 'package:masarify/data/repositories/balance_repository.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
 import 'package:masarify/data/repositories/family_member_repository.dart';
 import 'package:masarify/data/repositories/income_repository.dart';
 import 'package:masarify/data/repositories/settings_repository.dart';
 import 'package:masarify/presentation/screens/app_shell.dart';
+import 'package:masarify/state/balance_provider.dart';
 import 'package:masarify/state/categories_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
 import 'package:masarify/state/family_provider.dart';
@@ -30,6 +32,7 @@ class MasarifyApp extends StatelessWidget {
     required this.expenseRepository,
     this._incomeRepository,
     this._familyMemberRepository,
+    this._balanceRepository,
     this._cloudService,
     this.updateService,
     this.clock,
@@ -40,6 +43,7 @@ class MasarifyApp extends StatelessWidget {
   final ExpenseRepository expenseRepository;
   final IncomeRepository? _incomeRepository;
   final FamilyMemberRepository? _familyMemberRepository;
+  final BalanceRepository? _balanceRepository;
   final CloudBackendService? _cloudService;
   final AppUpdateService? updateService;
   final DateTime Function()? clock;
@@ -49,6 +53,7 @@ class MasarifyApp extends StatelessWidget {
     final incomeRepo = _incomeRepository ?? InMemoryIncomeRepository();
     final memberRepo =
         _familyMemberRepository ?? InMemoryFamilyMemberRepository();
+    final balanceRepo = _balanceRepository ?? InMemoryBalanceRepository();
     final cloud = _cloudService ?? InMemoryCloudBackendService();
 
     return MultiProvider(
@@ -58,6 +63,9 @@ class MasarifyApp extends StatelessWidget {
         ),
         ChangeNotifierProvider<CategoriesProvider>(
           create: (_) => CategoriesProvider(categoryRepository)..load(),
+        ),
+        ChangeNotifierProvider<BalanceProvider>(
+          create: (_) => BalanceProvider(balanceRepo, clock: clock)..load(),
         ),
         ChangeNotifierProvider<UpdateProvider>(
           create: (_) =>

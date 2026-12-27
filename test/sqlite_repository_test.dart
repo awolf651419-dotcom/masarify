@@ -1,10 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:masarify/data/database/app_database.dart';
+import 'package:masarify/data/models/balance_models.dart';
 import 'package:masarify/data/models/category_model.dart';
 import 'package:masarify/data/models/expense_filter.dart';
 import 'package:masarify/data/models/expense_model.dart';
 import 'package:masarify/data/models/family_models.dart';
 import 'package:masarify/data/models/income_model.dart';
+import 'package:masarify/data/repositories/balance_repository.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
 import 'package:masarify/data/repositories/family_member_repository.dart';
@@ -19,6 +21,7 @@ void main() {
   late SqliteExpenseRepository expenseRepo;
   late SqliteIncomeRepository incomeRepo;
   late SqliteFamilyMemberRepository familyMemberRepo;
+  late SqliteBalanceRepository balanceRepo;
 
   setUp(() async {
     appDb = AppDatabase(
@@ -29,6 +32,7 @@ void main() {
     expenseRepo = SqliteExpenseRepository(appDb);
     incomeRepo = SqliteIncomeRepository(appDb);
     familyMemberRepo = SqliteFamilyMemberRepository(appDb);
+    balanceRepo = SqliteBalanceRepository(appDb);
   });
 
   tearDown(() async {
@@ -312,5 +316,151 @@ void main() {
 
     await familyMemberRepo.delete(wife.id!);
     expect(await familyMemberRepo.getAll(), isEmpty);
+  });
+
+  test('v3 seeds all 11 default daily balance accounts with expected kinds', () async {
+    final accounts = await balanceRepo.getAccounts();
+    expect(accounts.length, 11);
+    expect(accounts.first.name, 'حساب البنك الأهلي');
+    expect(
+      accounts.any(
+        (a) => a.name == 'رصيد النقطة' && a.kind == BalanceAccountKind.signedAsset,
+      ),
+      isTrue,
+    );
+    expect(
+      accounts.any(
+        (a) =>
+            a.name.contains('فيزا المشتريات') &&
+            a.kind == BalanceAccountKind.creditCard,
+      ),
+      isTrue,
+    );
+  });
+
+  test('v3 balance account reorder/add/delete preserves snapshot history and supports upsert + backup', () async {
+    final initial = await balanceRepo.getAccounts();
+    final ids = initial.map((a) => a.id!).toList();
+    final reorderedIds = <int>[ids[1], ids[0], ...ids.sublist(2)];
+    await balanceRepo.reorderAccounts(reorderedIds);
+    final afterReorder = await balanceRepo.getAccounts();
+    expect(afterReorder[0].id, ids[1]);
+    expect(afterReorder[1].id, ids[0]);
+
+    // Add a custom gold account
+    final gold = await balanceRepo.insertAccount(
+      const BalanceAccount(
+        name: 'ذهب',
+        kind: BalanceAccountKind.asset,
+        iconKey: 'savings',
+        colorValue: 0xFFCA8A04,
+      ),
+    );
+    expect(gold.id, isNotNull);
+
+    final day = DateTime(2026, 12, 20);
+    final bank = afterReorder.firstWhere((a) => a.name == 'حساب البنك الأهلي');
+    final point = afterReorder.firstWhere((a) => a.name == 'رصيد النقطة');
+    final card = afterReorder.firstWhere((a) => a.isCreditCard);
+
+    await balanceRepo.saveSnapshot(
+      DailyBalanceSnapshot(
+        dateKey: '2026-12-20',
+        date: day,
+        note: 'أول تسجيل',
+        createdAt: day,
+        updatedAt: day,
+        entries: <DailyBalanceEntry>[
+          DailyBalanceEntry(
+            accountId: bank.id!,
+            accountNameSnapshot: bank.name,
+            kindSnapshot: bank.kind,
+            amount: 10000,
+          ),
+          DailyBalanceEntry(
+            accountId: gold.id!,
+            accountNameSnapshot: gold.name,
+            kindSnapshot: gold.kind,
+            amount: 5000,
+          ),
+          DailyBalanceEntry(
+            accountId: point.id!,
+            accountNameSnapshot: point.name,
+            kindSnapshot: point.kind,
+            amount: -300,
+          ),
+          DailyBalanceEntry(
+            accountId: card.id!,
+            accountNameSnapshot: card.name,
+            kindSnapshot: card.kind,
+            amount: 42000,
+            creditLimitSnapshot: 50000,
+          ),
+        ],
+      ),
+    );
+
+    // Upsert same date_key replaces entries cleanly
+    await balanceRepo.saveSnapshot(
+      DailyBalanceSnapshot(
+        dateKey: '2026-12-20',
+        date: day,
+        note: 'تحديث',
+        createdAt: day,
+        updatedAt: day,
+        entries: <DailyBalanceEntry>[
+          DailyBalanceEntry(
+            accountId: bank.id!,
+            accountNameSnapshot: bank.name,
+            kindSnapshot: bank.kind,
+            amount: 12000,
+          ),
+          DailyBalanceEntry(
+            accountId: gold.id!,
+            accountNameSnapshot: gold.name,
+            kindSnapshot: gold.kind,
+            amount: 6000,
+          ),
+          DailyBalanceEntry(
+            accountId: point.id!,
+            accountNameSnapshot: point.name,
+            kindSnapshot: point.kind,
+            amount: -500,
+          ),
+          DailyBalanceEntry(
+            accountId: card.id!,
+            accountNameSnapshot: card.name,
+            kindSnapshot: card.kind,
+            amount: 42000,
+            creditLimitSnapshot: 50000,
+          ),
+        ],
+      ),
+    );
+
+    final loaded = await balanceRepo.getSnapshotByDateKey('2026-12-20');
+    expect(loaded, isNotNull);
+    expect(loaded!.note, 'تحديث');
+    expect(loaded.totalWithoutCreditCard, 17500);
+    expect(loaded.totalCreditCardDebt, 8000);
+    expect(loaded.finalNetTotal, 9500);
+
+    // Delete custom gold account — historical snapshot still keeps the entry!
+    await balanceRepo.deleteAccount(gold.id!);
+    final afterDeleteSnap = await balanceRepo.getSnapshotByDateKey('2026-12-20');
+    expect(afterDeleteSnap!.entries.any((e) => e.accountId == gold.id), isTrue);
+
+    final latest = await balanceRepo.getLatestSnapshot(beforeDateKey: '2026-12-25');
+    expect(latest?.dateKey, '2026-12-20');
+
+    // Backup & restore round-trip
+    final backup = await balanceRepo.getAllForBackup();
+    await balanceRepo.deleteSnapshot('2026-12-20');
+    expect(await balanceRepo.getSnapshots(), isEmpty);
+
+    await balanceRepo.restoreAll(backup.accounts, backup.snapshots);
+    final restoredSnaps = await balanceRepo.getSnapshots();
+    expect(restoredSnaps.length, 1);
+    expect(restoredSnaps.first.finalNetTotal, 9500);
   });
 }

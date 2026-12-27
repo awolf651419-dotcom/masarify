@@ -1,5 +1,6 @@
 import 'package:masarify/presentation/screens/add_edit_expense_screen.dart';
 import 'package:masarify/presentation/screens/categories_screen.dart';
+import 'package:masarify/presentation/screens/daily_balance_screen.dart';
 import 'package:masarify/presentation/screens/family_screen.dart';
 import 'package:masarify/presentation/screens/home_screen.dart';
 import 'package:masarify/presentation/screens/reports_screen.dart';
@@ -11,8 +12,9 @@ import 'package:masarify/state/update_provider.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-/// Root navigation shell with 5 Arabic tabs (Expenses, Reports, Family,
-/// Categories, Settings), quick Dark Mode toggle, and Add Expense FAB.
+/// Root navigation shell with 5 Arabic tabs (Expenses, Daily Balance, Reports,
+/// Family, Settings), AppBar shortcut to Expense Categories, Dark Mode toggle,
+/// and Add Expense FAB.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -26,9 +28,9 @@ class _AppShellState extends State<AppShell> {
 
   static const List<String> _titles = <String>[
     'مصاريفي',
+    'الرصيد اليومي',
     'التقارير',
     'الأسرة',
-    'الأقسام',
     'الإعدادات',
   ];
 
@@ -70,6 +72,17 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  Future<void> _openCategoriesScreen() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('أقسام المصروفات')),
+          body: const CategoriesScreen(),
+        ),
+      ),
+    );
+  }
+
   void _jumpToCategoryExpenses(int categoryId) {
     context.read<ExpensesProvider>().filterByCategory(categoryId);
     setState(() => _currentIndex = 0);
@@ -82,18 +95,22 @@ class _AppShellState extends State<AppShell> {
 
     final pages = <Widget>[
       const HomeScreen(),
+      const DailyBalanceScreen(),
       ReportsScreen(onCategorySelected: _jumpToCategoryExpenses),
       const FamilyScreen(),
-      const CategoriesScreen(),
-      SettingsScreen(
-        onOpenCategories: () => setState(() => _currentIndex = 3),
-      ),
+      SettingsScreen(onOpenCategories: _openCategoriesScreen),
     ];
 
     return Scaffold(
       appBar: AppBar(
         title: Text(_titles[_currentIndex]),
         actions: <Widget>[
+          IconButton(
+            key: const Key('appbar_categories_button'),
+            tooltip: 'أقسام المصروفات',
+            icon: const Icon(Icons.grid_view_rounded),
+            onPressed: _openCategoriesScreen,
+          ),
           IconButton(
             key: const Key('appbar_theme_toggle'),
             tooltip: isDark ? 'التبديل للوضع الفاتح' : 'التبديل للوضع الداكن',
@@ -110,7 +127,7 @@ class _AppShellState extends State<AppShell> {
         index: _currentIndex,
         children: pages,
       ),
-      floatingActionButton: (_currentIndex == 0 || _currentIndex == 1)
+      floatingActionButton: (_currentIndex == 0 || _currentIndex == 2)
           ? FloatingActionButton.extended(
               key: const Key('fab_add_expense'),
               onPressed: _openAddExpense,
@@ -135,6 +152,11 @@ class _AppShellState extends State<AppShell> {
             label: 'المصروفات',
           ),
           NavigationDestination(
+            icon: Icon(Icons.account_balance_wallet_outlined),
+            selectedIcon: Icon(Icons.account_balance_wallet_rounded),
+            label: 'الرصيد',
+          ),
+          NavigationDestination(
             icon: Icon(Icons.pie_chart_outline_rounded),
             selectedIcon: Icon(Icons.pie_chart_rounded),
             label: 'التقارير',
@@ -143,11 +165,6 @@ class _AppShellState extends State<AppShell> {
             icon: Icon(Icons.family_restroom_outlined),
             selectedIcon: Icon(Icons.family_restroom_rounded),
             label: 'الأسرة',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.grid_view_outlined),
-            selectedIcon: Icon(Icons.grid_view_rounded),
-            label: 'الأقسام',
           ),
           NavigationDestination(
             icon: Icon(Icons.settings_outlined),
