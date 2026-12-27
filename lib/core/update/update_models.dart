@@ -1,7 +1,7 @@
 /// Fallback installed version used when native package info is unavailable
 /// (for example in unit or widget tests).
-const String kFallbackVersionName = '1.1.0';
-const int kFallbackVersionCode = 2;
+const String kFallbackVersionName = '1.2.0';
+const int kFallbackVersionCode = 3;
 
 /// Default public GitHub Releases API endpoint for free in-app OTA updates.
 const String kDefaultUpdateManifestUrl =
