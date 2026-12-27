@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:masarify/app.dart';
+import 'package:masarify/core/export/export_platform_bridge.dart';
+import 'package:masarify/core/reminders/reminder_platform_bridge.dart';
+import 'package:masarify/core/security/app_lock_service.dart';
 import 'package:masarify/core/update/app_update_service.dart';
 import 'package:masarify/core/update/update_models.dart';
 import 'package:masarify/core/update/update_platform_bridge.dart';
@@ -15,26 +18,35 @@ import 'package:masarify/data/repositories/expense_repository.dart';
 import 'package:masarify/data/repositories/family_member_repository.dart';
 import 'package:masarify/data/repositories/income_repository.dart';
 import 'package:masarify/data/repositories/settings_repository.dart';
+import 'package:masarify/presentation/screens/add_edit_expense_screen.dart';
 import 'package:masarify/presentation/screens/daily_balance_screen.dart';
 import 'package:masarify/presentation/screens/member_detail_screen.dart';
 import 'package:masarify/presentation/screens/settings_screen.dart';
 
 Widget _buildTestApp({
+  Key? key,
   DateTime? fixedNow,
+  InMemorySettingsRepository? settingsRepoOverride,
+  AppSettings? initialSettings,
   InMemoryExpenseRepository? expenseRepoOverride,
   InMemoryCategoryRepository? categoryRepoOverride,
   InMemoryIncomeRepository? incomeRepoOverride,
   InMemoryFamilyMemberRepository? familyMemberRepoOverride,
   InMemoryBalanceRepository? balanceRepoOverride,
   InMemoryCloudBackendService? cloudServiceOverride,
+  AppLockService? securityServiceOverride,
+  ExportPlatformBridge? exportBridgeOverride,
+  ReminderPlatformBridge? reminderBridgeOverride,
   AppUpdateService? updateService,
 }) {
-  final settingsRepo = InMemorySettingsRepository(
-    initial: const AppSettings(
-      autoCheckUpdates: false,
-      updateManifestUrl: '',
-    ),
-  );
+  final settingsRepo = settingsRepoOverride ??
+      InMemorySettingsRepository(
+        initial: initialSettings ??
+            const AppSettings(
+              autoCheckUpdates: false,
+              updateManifestUrl: '',
+            ),
+      );
   final expenseRepo = expenseRepoOverride ?? InMemoryExpenseRepository();
   final categoryRepo = categoryRepoOverride ??
       InMemoryCategoryRepository(
@@ -45,6 +57,7 @@ Widget _buildTestApp({
   expenseRepo.onRestoreCategories = categoryRepo.replaceAll;
 
   return MasarifyApp(
+    key: key,
     settingsRepository: settingsRepo,
     categoryRepository: categoryRepo,
     expenseRepository: expenseRepo,
@@ -53,6 +66,10 @@ Widget _buildTestApp({
         familyMemberRepoOverride ?? InMemoryFamilyMemberRepository(),
     balanceRepository: balanceRepoOverride ?? InMemoryBalanceRepository(),
     cloudService: cloudServiceOverride ?? InMemoryCloudBackendService(),
+    securityService:
+        securityServiceOverride ?? AppLockService(bridge: FakeSecurityBridge()),
+    exportBridge: exportBridgeOverride ?? FakeExportPlatformBridge(),
+    reminderBridge: reminderBridgeOverride ?? FakeReminderPlatformBridge(),
     updateService: updateService,
     clock: () => fixedNow ?? DateTime.now(),
   );
@@ -715,6 +732,10 @@ void main() {
         250,
         scrollable: recordListScroll.first,
       );
+      await tester.ensureVisible(
+        find.byKey(const Key('toggle_sign_account_10')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('toggle_sign_account_10')));
       await tester.enterText(
         find.byKey(const Key('balance_amount_field_10')),
@@ -728,6 +749,10 @@ void main() {
         250,
         scrollable: recordListScroll.first,
       );
+      await tester.ensureVisible(
+        find.byKey(const Key('card_available_field_11')),
+      );
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const Key('card_limit_field_11')),
         '50000',
@@ -752,6 +777,10 @@ void main() {
         250,
         scrollable: recordListScroll.first,
       );
+      await tester.ensureVisible(
+        find.byKey(const Key('save_daily_balance_button')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('save_daily_balance_button')));
       await tester.pumpAndSettle();
 
@@ -812,6 +841,328 @@ void main() {
         scrollable: accountsScroll.first,
       );
       expect(find.text('ذهب'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'app lock: enable PIN and biometric in Settings, re-pump locked app, reject wrong PIN, unlock with PIN & biometric',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final settingsRepo = InMemorySettingsRepository(
+        initial: const AppSettings(autoCheckUpdates: false),
+      );
+      final fakeBio = FakeSecurityBridge(
+        biometricsAvailable: true,
+        authenticateResult: true,
+      );
+      final lockService = AppLockService(bridge: fakeBio);
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          settingsRepoOverride: settingsRepo,
+          securityServiceOverride: lockService,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('الإعدادات'));
+      await tester.pumpAndSettle();
+
+      final settingsScroll = find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('setting_app_lock_switch')),
+        250,
+        scrollable: settingsScroll.first,
+      );
+      await tester.pumpAndSettle();
+
+      // Enable PIN lock (enter 2468 twice).
+      await tester.tap(find.byKey(const Key('setting_app_lock_switch')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('pin_setup_field')), '2468');
+      await tester.tap(find.byKey(const Key('pin_confirm_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('pin_setup_field')), '2468');
+      await tester.tap(find.byKey(const Key('pin_confirm_button')));
+      await tester.pumpAndSettle();
+
+      final savedAfterPin = await settingsRepo.load();
+      expect(savedAfterPin.appLockEnabled, isTrue);
+      expect(savedAfterPin.hasAppLockPin, isTrue);
+
+      // Enable biometric unlock.
+      await tester.ensureVisible(find.byKey(const Key('setting_biometric_switch')));
+      await tester.tap(find.byKey(const Key('setting_biometric_switch')));
+      await tester.pumpAndSettle();
+      final savedAfterBio = await settingsRepo.load();
+      expect(savedAfterBio.appLockBiometricEnabled, isTrue);
+
+      // Re-pump fresh app with initial bio prompt returning false so PIN UI stays visible.
+      fakeBio.authenticateResult = false;
+      await tester.pumpWidget(
+        _buildTestApp(
+          key: UniqueKey(),
+          settingsRepoOverride: settingsRepo,
+          securityServiceOverride: lockService,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('app_lock_screen')), findsOneWidget);
+
+      // Wrong PIN shows error.
+      for (final d in <String>['1', '1', '1', '1']) {
+        await tester.tap(find.byKey(Key('lock_key_$d')));
+        await tester.pump();
+      }
+      await tester.tap(find.byKey(const Key('lock_submit_pin_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('الرمز السري غير صحيح، حاول مرة أخرى'), findsOneWidget);
+
+      // Correct PIN unlocks app.
+      for (final d in <String>['2', '4', '6', '8']) {
+        await tester.tap(find.byKey(Key('lock_key_$d')));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('app_lock_screen')), findsNothing);
+      expect(find.byKey(const Key('fab_add_expense')), findsOneWidget);
+
+      // Re-pump fresh app & unlock using biometric button tap.
+      fakeBio.authenticateResult = false;
+      await tester.pumpWidget(
+        _buildTestApp(
+          key: UniqueKey(),
+          settingsRepoOverride: settingsRepo,
+          securityServiceOverride: lockService,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('app_lock_screen')), findsOneWidget);
+
+      fakeBio.authenticateResult = true;
+      await tester.tap(find.byKey(const Key('lock_biometric_button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('app_lock_screen')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'daily balance v4 upgrades: reminder banner, reconciliation quick log, family sync, obligations, goal/ROI, and CSV/PDF export',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final fixedNow = DateTime(2026, 12, 12, 22, 0);
+      final expenseRepo = InMemoryExpenseRepository();
+      await expenseRepo.insert(
+        ExpenseModel(
+          amount: 500,
+          categoryId: 2,
+          title: 'مصاريف يومية',
+          date: fixedNow,
+          createdAt: fixedNow,
+          updatedAt: fixedNow,
+        ),
+      );
+
+      final memberRepo = InMemoryFamilyMemberRepository();
+      await memberRepo.insert(
+        FamilyMemberLocal(
+          name: 'سارة',
+          role: FamilyRole.wife,
+          monthlyAllowance: 3000,
+          createdAt: fixedNow,
+        ),
+      );
+
+      final balanceRepo = InMemoryBalanceRepository(
+        initialSnapshots: <DailyBalanceSnapshot>[
+          DailyBalanceSnapshot(
+            dateKey: '2026-12-10',
+            date: DateTime(2026, 12, 10),
+            createdAt: DateTime(2026, 12, 10),
+            updatedAt: DateTime(2026, 12, 10),
+            entries: const <DailyBalanceEntry>[
+              DailyBalanceEntry(
+                accountId: 1,
+                accountNameSnapshot: 'حساب البنك الأهلي',
+                kindSnapshot: BalanceAccountKind.asset,
+                amount: 10000,
+              ),
+              DailyBalanceEntry(
+                accountId: 11,
+                accountNameSnapshot: 'فيزا المشتريات (المتاح للشراء)',
+                kindSnapshot: BalanceAccountKind.creditCard,
+                amount: 50000,
+                creditLimitSnapshot: 50000,
+              ),
+            ],
+          ),
+        ],
+      );
+
+      // Configure Thndr goal + ROI and Credit Card statement/due dates.
+      final accounts = await balanceRepo.getAccounts();
+      final thndr = accounts.firstWhere((a) => a.name == 'استثمار ثندر');
+      final card = accounts.firstWhere((a) => a.isCreditCard);
+      await balanceRepo.updateAccount(
+        thndr.copyWith(
+          targetAmount: 50000,
+          targetDate: DateTime(2027, 6, 12),
+          investedCapital: 10000,
+        ),
+      );
+      await balanceRepo.updateAccount(
+        card.copyWith(
+          creditLimit: 50000,
+          statementDay: 20,
+          dueDay: 15,
+        ),
+      );
+
+      final fakeExport = FakeExportPlatformBridge();
+      final fakeReminder = FakeReminderPlatformBridge();
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          fixedNow: fixedNow,
+          initialSettings: const AppSettings(
+            autoCheckUpdates: false,
+            dailyBalanceReminderEnabled: true,
+            dailyBalanceReminderHour: 0,
+            dailyBalanceReminderMinute: 0,
+          ),
+          expenseRepoOverride: expenseRepo,
+          familyMemberRepoOverride: memberRepo,
+          balanceRepoOverride: balanceRepo,
+          exportBridgeOverride: fakeExport,
+          reminderBridgeOverride: fakeReminder,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('الرصيد'));
+      await tester.pumpAndSettle();
+
+      // Reminder banner (#6) and Obligations card (#3) appear.
+      expect(find.byKey(const Key('daily_balance_reminder_banner')), findsOneWidget);
+      expect(find.byKey(const Key('upcoming_obligations_card')), findsOneWidget);
+
+      final recordScroll = find.descendant(
+        of: find.byKey(const ValueKey<String>('balance_record_view')),
+        matching: find.byType(Scrollable),
+      );
+
+      // Family auto-sync (#2) pre-filled 3000; Bank=6000 + Family=3000 + CardAvail=50000/50000 -> net=9000
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('balance_amount_field_1')),
+        200,
+        scrollable: recordScroll.first,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('balance_amount_field_1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('balance_amount_field_1')),
+        '6000',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('card_available_field_11')),
+        250,
+        scrollable: recordScroll.first,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('card_available_field_11')),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('card_available_field_11')),
+        '50000',
+      );
+      await tester.pumpAndSettle();
+
+      // Scroll back up to verify Reconciliation card (#1): delta=-1000, expense=500 -> missing 500!
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('reconciliation_card')),
+        -250,
+        scrollable: recordScroll.first,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('reconcile_log_expense_button')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('500 ج.م'), findsWidgets);
+      expect(find.byKey(const Key('reconcile_log_expense_button')), findsOneWidget);
+
+      // Quick log missing expense opens pre-filled AddEditExpenseScreen.
+      await tester.tap(find.byKey(const Key('reconcile_log_expense_button')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AddEditExpenseScreen), findsOneWidget);
+      expect(find.text('فرق جرد يومي'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      // Scroll to Thndr account and verify goal progress + ROI (#4).
+      await tester.scrollUntilVisible(
+        find.byKey(Key('balance_amount_field_${thndr.id}')),
+        250,
+        scrollable: recordScroll.first,
+      );
+      await tester.ensureVisible(
+        find.byKey(Key('balance_amount_field_${thndr.id}')),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(Key('balance_amount_field_${thndr.id}')),
+        '12000',
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(Key('goal_progress_${thndr.id}')), findsOneWidget);
+      expect(find.byKey(Key('investment_roi_${thndr.id}')), findsOneWidget);
+      expect(find.textContaining('+20.0%'), findsOneWidget);
+
+      // Export CSV & PDF (#6) from Charts sub-tab.
+      await tester.tap(find.byKey(const Key('balance_subtab_charts')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('export_balance_report_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('export_csv_button')));
+      await tester.pumpAndSettle();
+      expect(fakeExport.lastSharedContent, isNotNull);
+      expect(fakeExport.lastSharedContent!.startsWith('\uFEFF'), isTrue);
+
+      await tester.tap(find.byKey(const Key('export_balance_report_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('export_pdf_button')));
+      await tester.pumpAndSettle();
+      expect(fakeExport.lastPdfHtml, isNotNull);
+      expect(fakeExport.lastPdfHtml!, contains('dir="rtl"'));
+
+      // Toggle Daily Reminder off in Settings (#6).
+      await tester.tap(find.text('الإعدادات'));
+      await tester.pumpAndSettle();
+      final settingsScroll = find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('setting_daily_reminder_switch')),
+        250,
+        scrollable: settingsScroll.first,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('setting_daily_reminder_switch')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('setting_daily_reminder_switch')));
+      await tester.pumpAndSettle();
+      expect(fakeReminder.cancelCalls, 1);
     },
   );
 }

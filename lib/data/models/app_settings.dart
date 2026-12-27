@@ -14,6 +14,14 @@ class AppSettings {
     this.familyRole = 'father',
     this.userDisplayName = '',
     this.activeFamilyId = '',
+    this.appLockEnabled = false,
+    this.appLockBiometricEnabled = false,
+    this.appLockPinHash = '',
+    this.appLockPinSalt = '',
+    this.appLockTimeoutSeconds = 0,
+    this.dailyBalanceReminderEnabled = false,
+    this.dailyBalanceReminderHour = 21,
+    this.dailyBalanceReminderMinute = 0,
   });
 
   final ThemeMode themeMode;
@@ -45,6 +53,33 @@ class AppSettings {
   /// Active Firestore family group ID (empty when not joined).
   final String activeFamilyId;
 
+  /// Whether PIN/biometric app lock is active on this device.
+  final bool appLockEnabled;
+
+  /// Whether fingerprint/biometric unlock is enabled alongside the PIN.
+  final bool appLockBiometricEnabled;
+
+  /// Salted SHA-256 hash of the user's PIN (never exported in backups).
+  final String appLockPinHash;
+
+  /// Random salt paired with [appLockPinHash] (never exported in backups).
+  final String appLockPinSalt;
+
+  /// Seconds in background before re-locking (`0` = immediate).
+  final int appLockTimeoutSeconds;
+
+  /// Whether the daily balance recording reminder is enabled.
+  final bool dailyBalanceReminderEnabled;
+
+  /// Hour (0..23) of the daily balance reminder.
+  final int dailyBalanceReminderHour;
+
+  /// Minute (0..59) of the daily balance reminder.
+  final int dailyBalanceReminderMinute;
+
+  bool get hasAppLockPin =>
+      appLockPinHash.isNotEmpty && appLockPinSalt.isNotEmpty;
+
   AppSettings copyWith({
     ThemeMode? themeMode,
     int? monthStartDay,
@@ -56,6 +91,14 @@ class AppSettings {
     String? familyRole,
     String? userDisplayName,
     String? activeFamilyId,
+    bool? appLockEnabled,
+    bool? appLockBiometricEnabled,
+    String? appLockPinHash,
+    String? appLockPinSalt,
+    int? appLockTimeoutSeconds,
+    bool? dailyBalanceReminderEnabled,
+    int? dailyBalanceReminderHour,
+    int? dailyBalanceReminderMinute,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -68,9 +111,25 @@ class AppSettings {
       familyRole: familyRole ?? this.familyRole,
       userDisplayName: userDisplayName ?? this.userDisplayName,
       activeFamilyId: activeFamilyId ?? this.activeFamilyId,
+      appLockEnabled: appLockEnabled ?? this.appLockEnabled,
+      appLockBiometricEnabled:
+          appLockBiometricEnabled ?? this.appLockBiometricEnabled,
+      appLockPinHash: appLockPinHash ?? this.appLockPinHash,
+      appLockPinSalt: appLockPinSalt ?? this.appLockPinSalt,
+      appLockTimeoutSeconds:
+          appLockTimeoutSeconds ?? this.appLockTimeoutSeconds,
+      dailyBalanceReminderEnabled:
+          dailyBalanceReminderEnabled ?? this.dailyBalanceReminderEnabled,
+      dailyBalanceReminderHour:
+          (dailyBalanceReminderHour ?? this.dailyBalanceReminderHour)
+              .clamp(0, 23),
+      dailyBalanceReminderMinute:
+          (dailyBalanceReminderMinute ?? this.dailyBalanceReminderMinute)
+              .clamp(0, 59),
     );
   }
 
+  /// Serializes non-sensitive settings for backup (PIN hash/salt intentionally excluded).
   Map<String, dynamic> toBackupJson() => <String, dynamic>{
         'monthStartDay': monthStartDay,
         'weekStartDay': weekStartDay,
@@ -78,6 +137,9 @@ class AppSettings {
         'fontScale': fontScale,
         'familyRole': familyRole,
         'userDisplayName': userDisplayName,
+        'dailyBalanceReminderEnabled': dailyBalanceReminderEnabled,
+        'dailyBalanceReminderHour': dailyBalanceReminderHour,
+        'dailyBalanceReminderMinute': dailyBalanceReminderMinute,
       };
 
   @override
@@ -93,7 +155,15 @@ class AppSettings {
         other.fontScale == fontScale &&
         other.familyRole == familyRole &&
         other.userDisplayName == userDisplayName &&
-        other.activeFamilyId == activeFamilyId;
+        other.activeFamilyId == activeFamilyId &&
+        other.appLockEnabled == appLockEnabled &&
+        other.appLockBiometricEnabled == appLockBiometricEnabled &&
+        other.appLockPinHash == appLockPinHash &&
+        other.appLockPinSalt == appLockPinSalt &&
+        other.appLockTimeoutSeconds == appLockTimeoutSeconds &&
+        other.dailyBalanceReminderEnabled == dailyBalanceReminderEnabled &&
+        other.dailyBalanceReminderHour == dailyBalanceReminderHour &&
+        other.dailyBalanceReminderMinute == dailyBalanceReminderMinute;
   }
 
   @override
@@ -108,5 +178,13 @@ class AppSettings {
         familyRole,
         userDisplayName,
         activeFamilyId,
+        appLockEnabled,
+        appLockBiometricEnabled,
+        appLockPinHash,
+        appLockPinSalt,
+        appLockTimeoutSeconds,
+        dailyBalanceReminderEnabled,
+        dailyBalanceReminderHour,
+        dailyBalanceReminderMinute,
       );
 }

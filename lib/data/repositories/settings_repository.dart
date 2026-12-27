@@ -21,6 +21,14 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
   static const String _familyRoleKey = 'masarify_family_role';
   static const String _userDisplayNameKey = 'masarify_user_display_name';
   static const String _activeFamilyIdKey = 'masarify_active_family_id';
+  static const String _appLockEnabledKey = 'masarify_app_lock_enabled';
+  static const String _appLockBiometricKey = 'masarify_app_lock_biometric';
+  static const String _appLockPinHashKey = 'masarify_app_lock_pin_hash';
+  static const String _appLockPinSaltKey = 'masarify_app_lock_pin_salt';
+  static const String _appLockTimeoutKey = 'masarify_app_lock_timeout';
+  static const String _balanceReminderEnabledKey = 'masarify_bal_reminder_enabled';
+  static const String _balanceReminderHourKey = 'masarify_bal_reminder_hour';
+  static const String _balanceReminderMinuteKey = 'masarify_bal_reminder_minute';
 
   @override
   Future<AppSettings> load() async {
@@ -40,6 +48,15 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     final familyRole = prefs.getString(_familyRoleKey) ?? 'father';
     final userDisplayName = prefs.getString(_userDisplayNameKey) ?? '';
     final activeFamilyId = prefs.getString(_activeFamilyIdKey) ?? '';
+    final appLockEnabled = prefs.getBool(_appLockEnabledKey) ?? false;
+    final appLockBiometric = prefs.getBool(_appLockBiometricKey) ?? false;
+    final appLockPinHash = prefs.getString(_appLockPinHashKey) ?? '';
+    final appLockPinSalt = prefs.getString(_appLockPinSaltKey) ?? '';
+    final appLockTimeout = prefs.getInt(_appLockTimeoutKey) ?? 0;
+    final reminderEnabled = prefs.getBool(_balanceReminderEnabledKey) ?? false;
+    final reminderHour = (prefs.getInt(_balanceReminderHourKey) ?? 21).clamp(0, 23);
+    final reminderMinute =
+        (prefs.getInt(_balanceReminderMinuteKey) ?? 0).clamp(0, 59);
 
     return AppSettings(
       themeMode: themeMode,
@@ -52,6 +69,14 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
       familyRole: familyRole,
       userDisplayName: userDisplayName,
       activeFamilyId: activeFamilyId,
+      appLockEnabled: appLockEnabled,
+      appLockBiometricEnabled: appLockBiometric,
+      appLockPinHash: appLockPinHash,
+      appLockPinSalt: appLockPinSalt,
+      appLockTimeoutSeconds: appLockTimeout,
+      dailyBalanceReminderEnabled: reminderEnabled,
+      dailyBalanceReminderHour: reminderHour,
+      dailyBalanceReminderMinute: reminderMinute,
     );
   }
 
@@ -68,6 +93,26 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     await prefs.setString(_familyRoleKey, settings.familyRole);
     await prefs.setString(_userDisplayNameKey, settings.userDisplayName);
     await prefs.setString(_activeFamilyIdKey, settings.activeFamilyId);
+    await prefs.setBool(_appLockEnabledKey, settings.appLockEnabled);
+    await prefs.setBool(
+      _appLockBiometricKey,
+      settings.appLockBiometricEnabled,
+    );
+    await prefs.setString(_appLockPinHashKey, settings.appLockPinHash);
+    await prefs.setString(_appLockPinSaltKey, settings.appLockPinSalt);
+    await prefs.setInt(_appLockTimeoutKey, settings.appLockTimeoutSeconds);
+    await prefs.setBool(
+      _balanceReminderEnabledKey,
+      settings.dailyBalanceReminderEnabled,
+    );
+    await prefs.setInt(
+      _balanceReminderHourKey,
+      settings.dailyBalanceReminderHour.clamp(0, 23),
+    );
+    await prefs.setInt(
+      _balanceReminderMinuteKey,
+      settings.dailyBalanceReminderMinute.clamp(0, 59),
+    );
   }
 }
 

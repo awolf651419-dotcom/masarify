@@ -99,4 +99,10 @@ class IncomesProvider extends ChangeNotifier {
     await _repository.restoreAll(incomes);
     await load();
   }
+
+  /// Sums all locally recorded incomes in `[start, end)` for reconciliation.
+  Future<double> totalIncomesBetween(DateTime start, DateTime end) async {
+    final rows = await _repository.getIncomes(start: start, end: end);
+    return rows.fold<double>(0.0, (sum, i) => sum + i.amount);
+  }
 }

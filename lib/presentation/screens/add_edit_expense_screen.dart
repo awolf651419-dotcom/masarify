@@ -14,9 +14,16 @@ import 'package:provider/provider.dart';
 /// Full-screen form for adding a new expense or editing an existing one,
 /// featuring an inline arithmetic calculator and inline category creation.
 class AddEditExpenseScreen extends StatefulWidget {
-  const AddEditExpenseScreen({super.key, this.existing});
+  const AddEditExpenseScreen({
+    super.key,
+    this.existing,
+    this.initialAmount,
+    this.initialTitle,
+  });
 
   final ExpenseModel? existing;
+  final double? initialAmount;
+  final String? initialTitle;
 
   @override
   State<AddEditExpenseScreen> createState() => _AddEditExpenseScreenState();
@@ -55,6 +62,15 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
         existingExpression: existing.calculationExpression,
       );
     } else {
+      final initialAmount = widget.initialAmount;
+      if (initialAmount != null && initialAmount > 0) {
+        _setAmountText(CalculatorEngine.formatValue(initialAmount));
+        _calcEngine.setInitialAmount(initialAmount);
+      }
+      final initialTitle = widget.initialTitle;
+      if (initialTitle != null && initialTitle.isNotEmpty) {
+        _titleController.text = initialTitle;
+      }
       final categories = context.read<CategoriesProvider>().activeCategories;
       if (categories.isNotEmpty) {
         _selectedCategoryId = categories.first.id;

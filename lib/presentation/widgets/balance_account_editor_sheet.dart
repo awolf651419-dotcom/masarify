@@ -1,5 +1,6 @@
 import 'package:masarify/core/constants/category_presets.dart';
 import 'package:masarify/core/utils/arabic_normalizer.dart';
+import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/data/models/balance_models.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +10,13 @@ typedef BalanceAccountEditorResult = ({
   String iconKey,
   int colorValue,
   double creditLimit,
+  bool autoSyncFamilyAllowance,
+  int? statementDay,
+  int? dueDay,
+  double monthlyInstallment,
+  double targetAmount,
+  DateTime? targetDate,
+  double investedCapital,
 });
 
 /// Bottom sheet for adding or editing a configurable daily balance account.
@@ -37,33 +45,94 @@ class BalanceAccountEditorSheet extends StatefulWidget {
 class _BalanceAccountEditorSheetState extends State<BalanceAccountEditorSheet> {
   late final TextEditingController _nameController;
   late final TextEditingController _limitController;
+  late final TextEditingController _statementDayController;
+  late final TextEditingController _dueDayController;
+  late final TextEditingController _installmentController;
+  late final TextEditingController _targetAmountController;
+  late final TextEditingController _investedCapitalController;
   late BalanceAccountKind _kind;
   late String _iconKey;
   late int _colorValue;
+  late bool _autoSyncFamilyAllowance;
+  DateTime? _targetDate;
   String? _errorText;
+
+  String _formatInitialNumber(double value) {
+    if (value <= 0) return '';
+    return value.toStringAsFixed(value == value.truncateToDouble() ? 0 : 2);
+  }
 
   @override
   void initState() {
     super.initState();
     final e = widget.existing;
     _nameController = TextEditingController(text: e?.name ?? '');
-    _limitController = TextEditingController(
-      text: (e != null && e.creditLimit > 0)
-          ? e.creditLimit.toStringAsFixed(
-              e.creditLimit == e.creditLimit.truncateToDouble() ? 0 : 2,
-            )
-          : '',
+    _limitController =
+        TextEditingController(text: _formatInitialNumber(e?.creditLimit ?? 0));
+    _statementDayController =
+        TextEditingController(text: e?.statementDay?.toString() ?? '');
+    _dueDayController =
+        TextEditingController(text: e?.dueDay?.toString() ?? '');
+    _installmentController = TextEditingController(
+      text: _formatInitialNumber(e?.monthlyInstallment ?? 0),
+    );
+    _targetAmountController = TextEditingController(
+      text: _formatInitialNumber(e?.targetAmount ?? 0),
+    );
+    _investedCapitalController = TextEditingController(
+      text: _formatInitialNumber(e?.investedCapital ?? 0),
     );
     _kind = e?.kind ?? BalanceAccountKind.asset;
     _iconKey = e?.iconKey ?? 'bank';
     _colorValue = e?.colorValue ?? CategoryPresets.colorCatalog.first;
+    _autoSyncFamilyAllowance = e?.autoSyncFamilyAllowance ?? false;
+    _targetDate = e?.targetDate;
   }
 
   @override
   void dispose() {
     _nameController.dispose();
     _limitController.dispose();
+    _statementDayController.dispose();
+    _dueDayController.dispose();
+    _installmentController.dispose();
+    _targetAmountController.dispose();
+    _investedCapitalController.dispose();
     super.dispose();
+  }
+
+  double _parsePositiveDouble(String raw) {
+    final normalized = ArabicNormalizer.normalizeDigits(raw.trim())
+        .replaceAll(',', '')
+        .replaceAll('٫', '.');
+    final val = double.tryParse(normalized) ?? 0.0;
+    return val > 0 ? val : 0.0;
+  }
+
+  int? _parseDay(String raw) {
+    final normalized = ArabicNormalizer.normalizeDigits(raw.trim());
+    final parsed = int.tryParse(normalized);
+    if (parsed == null || parsed <= 0) return null;
+    return parsed.clamp(1, 31);
+  }
+
+  Future<void> _pickTargetDate() async {
+    final now = DateTime.now();
+    final initial = _targetDate != null && _targetDate!.isAfter(now)
+        ? _targetDate!
+        : DateTime(now.year, now.month + 6, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 25),
+      helpText: 'اختر تاريخ الهدف الادخاري',
+      cancelText: 'إلغاء',
+      confirmText: 'تأكيد',
+    );
+    if (picked != null && mounted) {
+      setState(() => _targetDate = DateTime(picked.year, picked.month, picked.day));
+    }
   }
 
   void _save() {
@@ -72,16 +141,30 @@ class _BalanceAccountEditorSheetState extends State<BalanceAccountEditorSheet> {
       setState(() => _errorText = 'اكتب اسم قسم الرصيد');
       return;
     }
-    final limitRaw = ArabicNormalizer.normalizeDigits(_limitController.text.trim());
-    final limit = double.tryParse(limitRaw) ?? 0.0;
+    final isCard = _kind == BalanceAccountKind.creditCard;
+    final limit = _parsePositiveDouble(_limitController.text);
+    final statementDay = isCard ? _parseDay(_statementDayController.text) : null;
+    final dueDay = _parseDay(_dueDayController.text);
+    final installment =
+        isCard ? 0.0 : _parsePositiveDouble(_installmentController.text);
+    final targetAmount =
+        isCard ? 0.0 : _parsePositiveDouble(_targetAmountController.text);
+    final investedCapital =
+        isCard ? 0.0 : _parsePositiveDouble(_investedCapitalController.text);
+
     Navigator.of(context).pop((
       name: name,
       kind: _kind,
       iconKey: _iconKey,
       colorValue: _colorValue,
-      creditLimit: _kind == BalanceAccountKind.creditCard && limit > 0
-          ? limit
-          : 0.0,
+      creditLimit: isCard ? limit : 0.0,
+      autoSyncFamilyAllowance: isCard ? false : _autoSyncFamilyAllowance,
+      statementDay: statementDay,
+      dueDay: dueDay,
+      monthlyInstallment: installment,
+      targetAmount: targetAmount,
+      targetDate: isCard || targetAmount <= 0 ? null : _targetDate,
+      investedCapital: investedCapital,
     ));
   }
 
@@ -90,6 +173,7 @@ class _BalanceAccountEditorSheetState extends State<BalanceAccountEditorSheet> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final viewInsets = MediaQuery.of(context).viewInsets;
+    final isCard = _kind == BalanceAccountKind.creditCard;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + viewInsets.bottom),
@@ -144,7 +228,7 @@ class _BalanceAccountEditorSheetState extends State<BalanceAccountEditorSheet> {
                 if (sel.isNotEmpty) setState(() => _kind = sel.first);
               },
             ),
-            if (_kind == BalanceAccountKind.creditCard) ...<Widget>[
+            if (isCard) ...<Widget>[
               const SizedBox(height: 12),
               Directionality(
                 textDirection: TextDirection.ltr,
@@ -156,6 +240,167 @@ class _BalanceAccountEditorSheetState extends State<BalanceAccountEditorSheet> {
                   decoration: const InputDecoration(
                     labelText: 'حد فيزا المشتريات الإجمالي',
                     hintText: '50000',
+                  ),
+                ),
+              ),
+            ] else ...<Widget>[
+              const SizedBox(height: 8),
+              SwitchListTile(
+                key: const Key('balance_account_auto_sync_switch'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'سحب المتبقي تلقائياً من شاشة الأسرة',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                ),
+                subtitle: const Text(
+                  'يربط الحساب بمجموع المتبقي من مصروف الزوجة والأولاد',
+                ),
+                value: _autoSyncFamilyAllowance,
+                onChanged: (v) => setState(() => _autoSyncFamilyAllowance = v),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Text(
+              'مواعيد السداد والأقساط (اختياري)',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (isCard)
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: TextField(
+                        key: const Key('balance_account_statement_day_field'),
+                        controller: _statementDayController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'يوم كشف الحساب (1-31)',
+                          hintText: '20',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: TextField(
+                        key: const Key('balance_account_due_day_field'),
+                        controller: _dueDayController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'يوم السداد (1-31)',
+                          hintText: '10',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            else
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: TextField(
+                        key: const Key('balance_account_due_day_field'),
+                        controller: _dueDayController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'يوم القسط / السداد',
+                          hintText: '1-31',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: TextField(
+                        key: const Key('balance_account_installment_field'),
+                        controller: _installmentController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'القسط الشهري',
+                          hintText: '2000',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            if (!isCard) ...<Widget>[
+              const SizedBox(height: 12),
+              Text(
+                'الأهداف الادخارية وعوائد الاستثمار (اختياري)',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: TextField(
+                  key: const Key('balance_account_target_amount_field'),
+                  controller: _targetAmountController,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'الهدف الادخاري المطلوب',
+                    hintText: 'مثال: 100000 للحصالة أو شقة العاشر',
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('balance_account_target_date_button'),
+                      onPressed: _pickTargetDate,
+                      icon: const Icon(Icons.event_rounded, size: 18),
+                      label: Text(
+                        _targetDate != null
+                            ? 'تاريخ الهدف: ${DatePeriodCalculator.formatShortDate(_targetDate!)}'
+                            : 'تحديد تاريخ الهدف (اختياري)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  if (_targetDate != null)
+                    IconButton(
+                      tooltip: 'مسح التاريخ',
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () => setState(() => _targetDate = null),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: TextField(
+                  key: const Key('balance_account_invested_capital_field'),
+                  controller: _investedCapitalController,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'رأس المال المستثمر (لمتابعة الربح/ROI)',
+                    hintText: 'مثال: قيمة إيداعات ثندر',
+                    isDense: true,
                   ),
                 ),
               ),

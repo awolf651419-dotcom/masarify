@@ -463,4 +463,62 @@ void main() {
     expect(restoredSnaps.length, 1);
     expect(restoredSnaps.first.finalNetTotal, 9500);
   });
+
+  test('v4 seeds autoSyncFamilyAllowance on family account and persists all v4 columns across backup', () async {
+    final initial = await balanceRepo.getAccounts();
+    final familyAcc = initial.firstWhere(
+      (a) => a.name == 'المصروف المتبقي للزوجة والأولاد',
+    );
+    expect(familyAcc.autoSyncFamilyAllowance, isTrue);
+
+    final thndr = initial.firstWhere((a) => a.name == 'استثمار ثندر');
+    final card = initial.firstWhere((a) => a.isCreditCard);
+    final targetDate = DateTime(2028, 6, 15);
+
+    await balanceRepo.updateAccount(
+      thndr.copyWith(
+        targetAmount: 100000,
+        targetDate: targetDate,
+        investedCapital: 25000,
+        dueDay: 15,
+        monthlyInstallment: 1500,
+      ),
+    );
+    await balanceRepo.updateAccount(
+      card.copyWith(
+        creditLimit: 50000,
+        statementDay: 22,
+        dueDay: 10,
+      ),
+    );
+
+    final refreshed = await balanceRepo.getAccounts();
+    final updatedThndr = refreshed.firstWhere((a) => a.id == thndr.id);
+    expect(updatedThndr.targetAmount, 100000);
+    expect(updatedThndr.targetDate, targetDate);
+    expect(updatedThndr.investedCapital, 25000);
+    expect(updatedThndr.dueDay, 15);
+    expect(updatedThndr.monthlyInstallment, 1500);
+
+    final updatedCard = refreshed.firstWhere((a) => a.id == card.id);
+    expect(updatedCard.statementDay, 22);
+    expect(updatedCard.dueDay, 10);
+
+    // Backup JSON round-trip preserves all v4 fields.
+    final backupJson = updatedThndr.toJson();
+    final decoded = BalanceAccount.fromJson(backupJson);
+    expect(decoded.targetAmount, 100000);
+    expect(decoded.targetDate, targetDate);
+    expect(decoded.investedCapital, 25000);
+    expect(decoded.dueDay, 15);
+    expect(decoded.monthlyInstallment, 1500);
+
+    final backup = await balanceRepo.getAllForBackup();
+    await balanceRepo.restoreAll(backup.accounts, backup.snapshots);
+    final restoredAccounts = await balanceRepo.getAccounts();
+    final restoredThndr = restoredAccounts.firstWhere((a) => a.name == 'استثمار ثندر');
+    expect(restoredThndr.investedCapital, 25000);
+    expect(restoredThndr.targetAmount, 100000);
+  });
 }
+

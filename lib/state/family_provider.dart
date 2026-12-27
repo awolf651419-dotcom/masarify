@@ -405,6 +405,18 @@ class FamilyProvider extends ChangeNotifier {
         .fold<double>(0.0, (sum, i) => sum + i.amount);
   }
 
+  /// Sums positive remaining allowances for all Wife/Child members in [range].
+  double totalRemainingFamilyAllowances(DatePeriodRange range) {
+    final summaries = buildMemberSummaries(range);
+    return summaries.fold<double>(
+      0.0,
+      (sum, m) => sum + (m.remaining > 0 ? m.remaining : 0.0),
+    );
+  }
+
+  int memberSummaryCount(DatePeriodRange range) =>
+      buildMemberSummaries(range).length;
+
   // --- Google Cloud Backup & Restore ---
 
   Future<CloudBackupSnapshot?> uploadCloudBackup({

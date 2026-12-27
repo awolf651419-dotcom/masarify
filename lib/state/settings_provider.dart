@@ -25,6 +25,15 @@ class SettingsProvider extends ChangeNotifier {
   FamilyRole get familyRole => FamilyRole.fromKey(_settings.familyRole);
   String get userDisplayName => _settings.userDisplayName;
   String get activeFamilyId => _settings.activeFamilyId;
+  bool get appLockEnabled => _settings.appLockEnabled;
+  bool get appLockBiometricEnabled => _settings.appLockBiometricEnabled;
+  String get appLockPinHash => _settings.appLockPinHash;
+  String get appLockPinSalt => _settings.appLockPinSalt;
+  bool get hasAppLockPin => _settings.hasAppLockPin;
+  int get appLockTimeoutSeconds => _settings.appLockTimeoutSeconds;
+  bool get dailyBalanceReminderEnabled => _settings.dailyBalanceReminderEnabled;
+  int get dailyBalanceReminderHour => _settings.dailyBalanceReminderHour;
+  int get dailyBalanceReminderMinute => _settings.dailyBalanceReminderMinute;
 
   Future<void> load() async {
     _settings = await _repository.load();
@@ -114,6 +123,60 @@ class SettingsProvider extends ChangeNotifier {
     await _repository.save(_settings);
   }
 
+  Future<void> setAppLockPin({
+    required String pinHash,
+    required String pinSalt,
+    bool enabled = true,
+  }) async {
+    _settings = _settings.copyWith(
+      appLockEnabled: enabled,
+      appLockPinHash: pinHash,
+      appLockPinSalt: pinSalt,
+    );
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
+  Future<void> disableAppLock() async {
+    _settings = _settings.copyWith(
+      appLockEnabled: false,
+      appLockBiometricEnabled: false,
+      appLockPinHash: '',
+      appLockPinSalt: '',
+    );
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
+  Future<void> setAppLockBiometricEnabled(bool enabled) async {
+    if (_settings.appLockBiometricEnabled == enabled) return;
+    _settings = _settings.copyWith(appLockBiometricEnabled: enabled);
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
+  Future<void> setAppLockTimeoutSeconds(int seconds) async {
+    final clamped = seconds < 0 ? 0 : seconds;
+    if (_settings.appLockTimeoutSeconds == clamped) return;
+    _settings = _settings.copyWith(appLockTimeoutSeconds: clamped);
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
+  Future<void> setDailyBalanceReminder({
+    required bool enabled,
+    int? hour,
+    int? minute,
+  }) async {
+    _settings = _settings.copyWith(
+      dailyBalanceReminderEnabled: enabled,
+      dailyBalanceReminderHour: hour,
+      dailyBalanceReminderMinute: minute,
+    );
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
   Future<void> applyBackupSettings(Map<String, dynamic> json) async {
     final next = _settings.copyWith(
       monthStartDay: (json['monthStartDay'] as num?)?.toInt(),
@@ -122,6 +185,12 @@ class SettingsProvider extends ChangeNotifier {
       fontScale: (json['fontScale'] as num?)?.toDouble(),
       familyRole: json['familyRole'] as String?,
       userDisplayName: json['userDisplayName'] as String?,
+      dailyBalanceReminderEnabled:
+          json['dailyBalanceReminderEnabled'] as bool?,
+      dailyBalanceReminderHour:
+          (json['dailyBalanceReminderHour'] as num?)?.toInt(),
+      dailyBalanceReminderMinute:
+          (json['dailyBalanceReminderMinute'] as num?)?.toInt(),
     );
     _settings = next;
     notifyListeners();

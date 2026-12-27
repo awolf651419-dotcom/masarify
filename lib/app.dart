@@ -2,6 +2,9 @@ import 'package:cupertino_ui/cupertino_ui.dart'
     show GlobalCupertinoLocalizations;
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
+import 'package:masarify/core/export/export_platform_bridge.dart';
+import 'package:masarify/core/reminders/reminder_platform_bridge.dart';
+import 'package:masarify/core/security/app_lock_service.dart';
 import 'package:masarify/core/theme/app_theme.dart';
 import 'package:masarify/core/update/app_update_service.dart';
 import 'package:masarify/data/cloud/cloud_backend_service.dart';
@@ -12,6 +15,7 @@ import 'package:masarify/data/repositories/family_member_repository.dart';
 import 'package:masarify/data/repositories/income_repository.dart';
 import 'package:masarify/data/repositories/settings_repository.dart';
 import 'package:masarify/presentation/screens/app_shell.dart';
+import 'package:masarify/presentation/widgets/app_lock_gate.dart';
 import 'package:masarify/state/balance_provider.dart';
 import 'package:masarify/state/categories_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
@@ -22,8 +26,8 @@ import 'package:masarify/state/update_provider.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-/// Root widget wiring repositories, providers, Firebase sync, font scaling,
-/// Arabic RTL localization, and Material 3 light/dark themes.
+/// Root widget wiring repositories, providers, app lock gate, Firebase sync,
+/// font scaling, Arabic RTL localization, and Material 3 light/dark themes.
 class MasarifyApp extends StatelessWidget {
   const MasarifyApp({
     super.key,
@@ -34,6 +38,9 @@ class MasarifyApp extends StatelessWidget {
     this._familyMemberRepository,
     this._balanceRepository,
     this._cloudService,
+    this._securityService,
+    this._exportBridge,
+    this._reminderBridge,
     this.updateService,
     this.clock,
   });
@@ -45,6 +52,9 @@ class MasarifyApp extends StatelessWidget {
   final FamilyMemberRepository? _familyMemberRepository;
   final BalanceRepository? _balanceRepository;
   final CloudBackendService? _cloudService;
+  final AppLockService? _securityService;
+  final ExportPlatformBridge? _exportBridge;
+  final ReminderPlatformBridge? _reminderBridge;
   final AppUpdateService? updateService;
   final DateTime Function()? clock;
 
@@ -55,9 +65,15 @@ class MasarifyApp extends StatelessWidget {
         _familyMemberRepository ?? InMemoryFamilyMemberRepository();
     final balanceRepo = _balanceRepository ?? InMemoryBalanceRepository();
     final cloud = _cloudService ?? InMemoryCloudBackendService();
+    final securityService = _securityService ?? AppLockService();
+    final exportBridge = _exportBridge ?? MethodChannelExportBridge();
+    final reminderBridge = _reminderBridge ?? MethodChannelReminderBridge();
 
     return MultiProvider(
       providers: [
+        Provider<AppLockService>.value(value: securityService),
+        Provider<ExportPlatformBridge>.value(value: exportBridge),
+        Provider<ReminderPlatformBridge>.value(value: reminderBridge),
         ChangeNotifierProvider<SettingsProvider>(
           create: (_) => SettingsProvider(settingsRepository)..load(),
         ),
@@ -172,7 +188,7 @@ class MasarifyApp extends StatelessWidget {
                 ),
               );
             },
-            home: const AppShell(),
+            home: const AppLockGate(child: AppShell()),
           );
         },
       ),

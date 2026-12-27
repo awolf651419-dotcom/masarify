@@ -480,6 +480,12 @@ class ExpensesProvider extends ChangeNotifier {
     onExpensesChanged?.call();
   }
 
+  /// Sums all locally recorded expenses in `[start, end)` for reconciliation.
+  Future<double> totalExpensesBetween(DateTime start, DateTime end) async {
+    final rows = await _repository.getExpenses(start: start, end: end);
+    return rows.fold<double>(0.0, (sum, e) => sum + e.amount);
+  }
+
   /// Builds a full backup v3 payload including optional incomes, settings,
   /// balance accounts, and daily balance snapshots.
   Future<({

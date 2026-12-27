@@ -12,12 +12,18 @@
 - **تحديد يوم بداية الشهر** من الإعدادات (1–31) مع معالجة تلقائية للشهور الأقصر مثل فبراير.
 - **الوضع الداكن والفاتح (Dark / Light / System)** مع زر تبديل سريع من الشريط العلوي.
 - **تقارير ورسوم بيانية**: رسم دائري (Donut Chart) لتوزيع الأقسام ومخطط أعمدة لتتبع المصروفات خلال الفترة.
-- **نسخ احتياطي واستعادة** بصيغة JSON عبر الحافظة (إصدار `v3` يشمل الأقسام والمصروفات والرواتب والرصيد اليومي والإعدادات)، بالإضافة إلى **النسخ الاحتياطي السحابي على جوجل (Firestore)**.
+- **نسخ احتياطي واستعادة** بصيغة JSON عبر الحافظة (إصدار `v3` يشمل الأقسام والمصروفات والرواتب والرصيد اليومي والإعدادات — مع استبعاد رمز القفل لأسباب أمنية)، بالإضافة إلى **النسخ الاحتياطي السحابي على جوجل (Firestore)**.
+- **حماية التطبيق (App Lock)**: تفعيل رمز سري (`PIN` من 4–6 أرقام مُشفّر بـ `SHA-256 + salt`) و**الفتح بالبصمة** (`BiometricPrompt`) من الإعدادات مع خيار وقت القفل التلقائي بعد الخلفية (`فوراً` / `30 ث` / `1 د` / `5 د`).
 - **صفحة الرصيد اليومي (`الرصيد`)**:
   - **11 قسماً جاهزاً** (`حساب البنك الأهلي`، `حساب بنك القاهرة`، `فودافون كاش`، `الكاش في المحفظة`، `المصروف المتبقي للزوجة والأولاد`، `رصيد جمعية`، `رصيد شقة العاشر`، `رصيد الحصالة`، `استثمار ثندر`، `رصيد النقطة` بموجب أو سالب، و`فيزا المشتريات`).
   - **حساب مديونية فيزا المشتريات تلقائياً** من الفرق بين `حد فيزا المشتريات` و`الرصيد المتاح للشراء` مع عرض نسبة الاستخدام.
   - **مجموعان واضحان لحظياً**: `المجموع بدون فيزا المشتريات ومديونيتها` و`المجموع النهائي (الصافي)`.
   - **إضافة، تعديل، إعادة ترتيب، أرشفة وحذف أقسام الرصيد** مع الاحتفاظ بالتاريخ الكامل للأرصدة السابقة.
+  - **المطابقة الذكية (`Reconciliation`)**: مقارنة فرق الرصيد بين اليوم واليوم السابق مقابل المصروفات والدخل المسجل، والتنبيه بأي فرق غير مسجل مع زر **`تسجيل الفرق كمصروف`**.
+  - **الربط التلقائي مع مصروف الأسرة**: سحب المتبقي من مصروف الزوجة والأولاد تلقائياً (أو بضغطة زر) داخل حساب `المصروف المتبقي للزوجة والأولاد`.
+  - **مواعيد كشف الحساب والسداد والأقساط**: تتبّع يوم كشف الحساب ويوم الاستحقاق والقسط الشهري (مثل `الجمعية` و`شقة العاشر`) مع عدّاد تنازلي وحساب السيولة المتوقعة بعد سداد المستحقات خلال 30 يوماً.
+  - **الأهداف الادخارية وعائد الاستثمار (`ROI`)**: شريط إنجاز للهدف الادخاري والمطلوب شهرياً، وحساب الربح/الخسارة ونسبة العائد لاستثمارات مثل `ثندر`.
+  - **تصدير التقارير الشهرية وتذكير يومي**: تصدير **Excel (CSV)** باللغة العربية (`UTF-8 BOM`) أو **طباعة / حفظ كـ PDF** عربي RTL، وإشعار تذكير يومي أصلي على أندرويد بوقت مخصص.
   - **مخططات وتحليلات تفاعلية**: منحنى الرصيد على الأيام (مع خط مزدوج اختياري وفلاتر شهور مرنة أو شهور مخصصة)، وتقييم ومقارنة **نفس الأسبوع في أشهر مختلفة** (`الأسبوع 1–4` بمتوسط / آخر يوم / أعلى / أقل)، ومخطط توزيع الأصول.
   - **زر نسخ آخر يوم** لتسريع التسجيل اليومي دون إعادة إدخال كل الحسابات.
 - **تغيير حجم الخط بالكامل** (تصغير / تكبير من `85%` إلى `135%`) مع معاينة فورية واختيارات سريعة (`صغير` / `عادي` / `كبير` / `كبير جداً`).
@@ -35,19 +41,26 @@
 ```text
 lib/
 ├── main.dart                     # نقطة التشغيل وتهيئة Firebase وربط SQLite و SharedPreferences
-├── app.dart                      # إعداد Providers وتحجيم الخط واللغة العربية RTL والثيم
+├── app.dart                      # إعداد Providers وتحجيم الخط واللغة العربية RTL والثيم وAppLockGate
 ├── firebase_options.dart         # إعدادات Firebase (المشروع cedar-arcanum-l9nlt وقاعدة masarify-db)
 ├── core/
 │   ├── constants/
 │   │   ├── balance_presets.dart  # الأقسام الافتراضية الـ 11 لصفحة الرصيد اليومي
 │   │   └── category_presets.dart # كتالوج الأيقونات الآمن لـ tree-shaking والألوان والأقسام الافتراضية
+│   ├── export/
+│   │   ├── balance_report_exporter.dart # توليد تقارير Excel CSV (UTF-8 BOM) و HTML RTL للطباعة/PDF
+│   │   └── export_platform_bridge.dart  # جسر أندرويد لمشاركة الملفات و PrintManager
 │   ├── firebase/
 │   │   └── firestore_error_info.dart # تنسيق أخطاء Firestore بشكل آمن
+│   ├── reminders/
+│   │   └── reminder_platform_bridge.dart # جسر أندرويد لجدولة إشعار التذكير اليومي
+│   ├── security/
+│   │   └── app_lock_service.dart # تجزئة PIN بـ SHA-256 + salt والتحقق بالبصمة
 │   ├── theme/
 │   │   └── app_theme.dart        # ثيم Material 3 الفاتح والداكن وخط Cairo
 │   └── utils/
 │       ├── arabic_normalizer.dart      # توحيد النص العربي والأرقام للبحث
-│       ├── balance_analytics.dart      # تحليلات الرصيد اليومي ومقارنة نفس الأسبوع عبر الشهور
+│       ├── balance_analytics.dart      # تحليلات الرصيد اليومي والمطابقة والالتزامات والأهداف وROI
 │       ├── budget_calculator.dart      # حساب الرصيد المتبقي ونسبة الصرف مقابل الأيام
 │       ├── calculator_engine.dart      # محرك الآلة الحاسبة وأولويات العمليات
 │       ├── currency_formatter.dart     # تنسيق المبالغ والعملة
@@ -56,11 +69,11 @@ lib/
 │   ├── cloud/
 │   │   └── cloud_backend_service.dart  # خدمة Firebase Auth + Firestore + InMemory للاختبارات
 │   ├── database/
-│   │   └── app_database.dart           # قاعدة بيانات SQLite (Schema v3) والترحيل (migrations)
+│   │   └── app_database.dart           # قاعدة بيانات SQLite (Schema v4) والترحيل (migrations)
 │   ├── models/                         # نماذج البيانات (Category, Expense, Income, Balance, Family, Settings, Period)
 │   └── repositories/                   # العقود (Interfaces) + تطبيقات SQLite/SharedPrefs + InMemory للاختبارات
 ├── state/
-│   ├── settings_provider.dart    # إدارة الثيم وبداية الشهر والأسبوع والعملة وحجم الخط ودور الأسرة
+│   ├── settings_provider.dart    # إدارة الثيم وبداية الشهر والأسبوع والعملة وحجم الخط والقفل والتذكير اليومي
 │   ├── categories_provider.dart  # إدارة الأقسام والترتيب وعدد مصروفات كل قسم
 │   ├── balance_provider.dart     # إدارة أقسام الرصيد اليومي واللقطات وفلاتر المخططات
 │   ├── expenses_provider.dart    # إدارة المصروفات والفترات والفلاتر والتحليلات والنسخ الاحتياطي v3
@@ -68,8 +81,14 @@ lib/
 │   └── family_provider.dart      # إدارة مجموعة الأسرة والمزامنة اللحظية والنسخ السحابي
 └── presentation/
     ├── screens/                  # الشاشات (AppShell, Home, DailyBalance, AddEditExpense, Reports, Family, MemberDetail, Categories, Settings)
-    └── widgets/                  # المكونات (PeriodHeader, CalculatorPad, BalanceLineChart, BalanceWeekCompareChart, BalanceAccountEditorSheet, IncomeLedgerSheet, Charts, Sheets)
+    └── widgets/                  # المكونات (AppLockGate, PeriodHeader, CalculatorPad, BalanceLineChart, BalanceWeekCompareChart, BalanceAccountEditorSheet, IncomeLedgerSheet, Charts, Sheets)
 ```
+
+## الصلاحيات والقنوات الأصلية (Android MethodChannels)
+- `com.masarify.app/updater` — التحقق من التحديثات وتنزيل/تثبيت APK (`REQUEST_INSTALL_PACKAGES`).
+- `com.masarify.app/security` — التحقق بالبصمة (`BiometricPrompt` / `BiometricManager`, صلاحية `USE_BIOMETRIC`).
+- `com.masarify.app/export` — مشاركة ملفات CSV عبر `FileProvider` وطباعة/حفظ PDF عبر `WebView` + `PrintManager`.
+- `com.masarify.app/reminders` — جدولة التذكير اليومي عبر `AlarmManager` و `DailyReminderReceiver` (`POST_NOTIFICATIONS`، `RECEIVE_BOOT_COMPLETED`).
 
 ## إعداد السحابة (Firebase & Google Cloud)
 - **المشروع**: `cedar-arcanum-l9nlt` (منطقة `europe-west2`)
@@ -86,8 +105,8 @@ lib/
 
 ### 2. تعديل قاعدة البيانات (Schema Migration)
 عند إضافة عمود أو جدول جديد في `lib/data/database/app_database.dart`:
-1. ارفع قيمة `AppDatabase.schemaVersion` (حالياً `3`؛ مثلاً إلى `4`).
-2. أضف كود الترقية داخل `_onUpgrade` (مثلاً `if (oldVersion < 4) { ... }`).
+1. ارفع قيمة `AppDatabase.schemaVersion` (حالياً `4`؛ مثلاً إلى `5`).
+2. أضف كود الترقية داخل `_onUpgrade` (مثلاً `if (oldVersion < 5) { ... }`).
 3. حدّث الموديل والـ repository والنسخ الاحتياطي (`toJson` / `fromJson`).
 4. أضف اختباراً في `test/sqlite_repository_test.dart`.
 

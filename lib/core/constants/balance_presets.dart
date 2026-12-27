@@ -8,6 +8,7 @@ class BalanceAccountSeed {
     required this.iconKey,
     required this.colorValue,
     this.creditLimit = 0.0,
+    this.autoSyncFamilyAllowance = false,
   });
 
   final String name;
@@ -15,9 +16,10 @@ class BalanceAccountSeed {
   final String iconKey;
   final int colorValue;
   final double creditLimit;
+  final bool autoSyncFamilyAllowance;
 }
 
-/// Default Egyptian personal finance accounts seeded into SQLite v3.
+/// Default Egyptian personal finance accounts seeded into SQLite v3+.
 class BalancePresets {
   BalancePresets._();
 
@@ -51,6 +53,7 @@ class BalancePresets {
       kind: BalanceAccountKind.asset,
       iconKey: 'family',
       colorValue: 0xFFDB2777,
+      autoSyncFamilyAllowance: true,
     ),
     BalanceAccountSeed(
       name: 'رصيد جمعية',

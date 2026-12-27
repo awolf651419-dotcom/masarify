@@ -380,6 +380,8 @@ class InMemoryBalanceRepository implements BalanceRepository {
               creditLimit: BalancePresets.defaultAccounts[i].creditLimit,
               sortOrder: i,
               isDefault: true,
+              autoSyncFamilyAllowance:
+                  BalancePresets.defaultAccounts[i].autoSyncFamilyAllowance,
             ),
         ];
     _accounts.addAll(seeds);

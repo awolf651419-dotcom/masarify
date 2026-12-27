@@ -505,4 +505,277 @@ class BalanceAnalytics {
     final list = set.toList()..sort();
     return list;
   }
+
+  /// Computes Suggestion 1 reconciliation comparing actual balance movement
+  /// between [previousSnapshot] and [currentFinalNet] against logged expenses
+  /// and incomes over the intervening interval.
+  static ReconciliationResult computeReconciliation({
+    required DailyBalanceSnapshot previousSnapshot,
+    required double currentFinalNet,
+    required double loggedExpenses,
+    required double loggedIncomes,
+  }) {
+    final actualChange = currentFinalNet - previousSnapshot.finalNetTotal;
+    final expectedChange = loggedIncomes - loggedExpenses;
+    final discrepancy = actualChange - expectedChange;
+    final ReconciliationStatus status;
+    if (discrepancy.abs() <= 1.0) {
+      status = ReconciliationStatus.matched;
+    } else if (discrepancy < -1.0) {
+      status = ReconciliationStatus.unloggedExpenses;
+    } else {
+      status = ReconciliationStatus.unloggedIncome;
+    }
+    return ReconciliationResult(
+      actualBalanceChange: actualChange,
+      expectedChange: expectedChange,
+      loggedExpenses: loggedExpenses,
+      loggedIncomes: loggedIncomes,
+      discrepancy: discrepancy,
+      status: status,
+    );
+  }
+
+  /// Returns the next calendar occurrence of [dayOfMonth] (1..31) on or after [anchor],
+  /// clamped cleanly to shorter months like February.
+  static DateTime nextOccurrenceOfDay(int dayOfMonth, DateTime anchor) {
+    final safeDay = dayOfMonth.clamp(1, 31);
+    final base = DateTime(anchor.year, anchor.month, anchor.day);
+
+    int clampedDayFor(int year, int month) {
+      final maxD = DatePeriodCalculator.daysInMonth(year, month);
+      return safeDay > maxD ? maxD : safeDay;
+    }
+
+    final thisMonthCandidate =
+        DateTime(base.year, base.month, clampedDayFor(base.year, base.month));
+    if (!thisMonthCandidate.isBefore(base)) return thisMonthCandidate;
+
+    final nextMonthDate = DateTime(base.year, base.month + 1, 1);
+    return DateTime(
+      nextMonthDate.year,
+      nextMonthDate.month,
+      clampedDayFor(nextMonthDate.year, nextMonthDate.month),
+    );
+  }
+
+  /// Computes Suggestion 3 upcoming due dates (credit cards / gam'iya / installments)
+  /// and projected remaining liquidity after upcoming dues within 30 days.
+  static ObligationsForecast computeUpcomingObligations(
+    List<BalanceAccount> accounts,
+    DailyBalanceSnapshot? latestSnapshot, {
+    Map<int, double>? liveAmountsByAccountId,
+    Map<int, double>? liveLimitsByAccountId,
+    DateTime? now,
+  }) {
+    final todayRef = now ?? DateTime.now();
+    final today = DateTime(todayRef.year, todayRef.month, todayRef.day);
+
+    double currentLiquidity = 0.0;
+    if (liveAmountsByAccountId != null) {
+      for (final acc in accounts.where((a) => !a.isArchived && !a.isCreditCard)) {
+        final id = acc.id;
+        if (id != null) currentLiquidity += liveAmountsByAccountId[id] ?? 0.0;
+      }
+    } else if (latestSnapshot != null) {
+      currentLiquidity = latestSnapshot.totalWithoutCreditCard;
+    }
+
+    final items = <UpcomingObligation>[];
+    for (final acc in accounts.where((a) => !a.isArchived && a.dueDay != null)) {
+      final id = acc.id;
+      if (id == null) continue;
+      final nextDue = nextOccurrenceOfDay(acc.dueDay!, today);
+      final daysUntil = nextDue.difference(today).inDays;
+      final nextStatement = acc.statementDay != null
+          ? nextOccurrenceOfDay(acc.statementDay!, today)
+          : null;
+
+      double amountDue;
+      if (acc.isCreditCard) {
+        final available = liveAmountsByAccountId != null
+            ? (liveAmountsByAccountId[id] ?? 0.0)
+            : (latestSnapshot?.valueForAccount(id) ?? 0.0);
+        final limit = liveLimitsByAccountId != null
+            ? (liveLimitsByAccountId[id] ?? acc.creditLimit)
+            : (latestSnapshot?.entryForAccount(id)?.creditLimitSnapshot ??
+                acc.creditLimit);
+        final effLimit = limit > 0 ? limit : acc.creditLimit;
+        amountDue = effLimit > 0 ? math.max(0.0, effLimit - available) : 0.0;
+      } else {
+        amountDue = acc.monthlyInstallment > 0 ? acc.monthlyInstallment : 0.0;
+      }
+
+      items.add(
+        UpcomingObligation(
+          accountId: id,
+          accountName: acc.name,
+          isCreditCard: acc.isCreditCard,
+          nextDueDate: nextDue,
+          nextStatementDate: nextStatement,
+          daysUntilDue: daysUntil,
+          amountDue: amountDue,
+          isUrgent: daysUntil <= 5 && amountDue > 0,
+        ),
+      );
+    }
+
+    items.sort((a, b) => a.daysUntilDue.compareTo(b.daysUntilDue));
+    final totalDueSoon = items
+        .where((i) => i.daysUntilDue <= 30)
+        .fold<double>(0.0, (sum, i) => sum + i.amountDue);
+
+    return ObligationsForecast(
+      obligations: items,
+      totalDueSoon: totalDueSoon,
+      currentLiquidity: currentLiquidity,
+      projectedLiquidityAfterDues: currentLiquidity - totalDueSoon,
+    );
+  }
+
+  /// Computes Suggestion 4 savings goal progress and required monthly saving.
+  static GoalProgress computeGoalProgress({
+    required double currentAmount,
+    required double targetAmount,
+    DateTime? targetDate,
+    DateTime? now,
+  }) {
+    final safeTarget = targetAmount < 0 ? 0.0 : targetAmount;
+    final remaining = math.max(0.0, safeTarget - currentAmount);
+    final pct = safeTarget <= 0
+        ? 0.0
+        : ((currentAmount / safeTarget) * 100.0).clamp(0.0, 999.0);
+
+    int? monthsRemaining;
+    double? requiredMonthly;
+    if (targetDate != null && safeTarget > 0) {
+      final ref = now ?? DateTime.now();
+      final diffDays = DateTime(targetDate.year, targetDate.month, targetDate.day)
+          .difference(DateTime(ref.year, ref.month, ref.day))
+          .inDays;
+      final months = math.max(1, (diffDays / 30.0).ceil());
+      monthsRemaining = diffDays <= 0 ? 0 : months;
+      requiredMonthly = remaining <= 0 ? 0.0 : remaining / months;
+    }
+
+    return GoalProgress(
+      currentAmount: currentAmount,
+      targetAmount: safeTarget,
+      remainingAmount: remaining,
+      progressPercent: pct,
+      monthsRemaining: monthsRemaining,
+      requiredMonthlySaving: requiredMonthly,
+    );
+  }
+
+  /// Computes Suggestion 4 profit/loss and ROI % for investments like Thndr.
+  static InvestmentReturn computeInvestmentReturn({
+    required double currentValue,
+    required double investedCapital,
+  }) {
+    final profit = currentValue - investedCapital;
+    final pct = investedCapital <= 0 ? 0.0 : (profit / investedCapital) * 100.0;
+    return InvestmentReturn(
+      currentValue: currentValue,
+      investedCapital: investedCapital,
+      profitOrLoss: profit,
+      returnPercent: pct,
+    );
+  }
+}
+
+enum ReconciliationStatus { matched, unloggedExpenses, unloggedIncome }
+
+class ReconciliationResult {
+  const ReconciliationResult({
+    required this.actualBalanceChange,
+    required this.expectedChange,
+    required this.loggedExpenses,
+    required this.loggedIncomes,
+    required this.discrepancy,
+    required this.status,
+  });
+
+  final double actualBalanceChange;
+  final double expectedChange;
+  final double loggedExpenses;
+  final double loggedIncomes;
+  final double discrepancy;
+  final ReconciliationStatus status;
+
+  double get missingExpenseAmount =>
+      status == ReconciliationStatus.unloggedExpenses ? -discrepancy : 0.0;
+
+  double get extraIncomeAmount =>
+      status == ReconciliationStatus.unloggedIncome ? discrepancy : 0.0;
+}
+
+class UpcomingObligation {
+  const UpcomingObligation({
+    required this.accountId,
+    required this.accountName,
+    required this.isCreditCard,
+    required this.nextDueDate,
+    this.nextStatementDate,
+    required this.daysUntilDue,
+    required this.amountDue,
+    required this.isUrgent,
+  });
+
+  final int accountId;
+  final String accountName;
+  final bool isCreditCard;
+  final DateTime nextDueDate;
+  final DateTime? nextStatementDate;
+  final int daysUntilDue;
+  final double amountDue;
+  final bool isUrgent;
+}
+
+class ObligationsForecast {
+  const ObligationsForecast({
+    required this.obligations,
+    required this.totalDueSoon,
+    required this.currentLiquidity,
+    required this.projectedLiquidityAfterDues,
+  });
+
+  final List<UpcomingObligation> obligations;
+  final double totalDueSoon;
+  final double currentLiquidity;
+  final double projectedLiquidityAfterDues;
+}
+
+class GoalProgress {
+  const GoalProgress({
+    required this.currentAmount,
+    required this.targetAmount,
+    required this.remainingAmount,
+    required this.progressPercent,
+    this.monthsRemaining,
+    this.requiredMonthlySaving,
+  });
+
+  final double currentAmount;
+  final double targetAmount;
+  final double remainingAmount;
+  final double progressPercent;
+  final int? monthsRemaining;
+  final double? requiredMonthlySaving;
+}
+
+class InvestmentReturn {
+  const InvestmentReturn({
+    required this.currentValue,
+    required this.investedCapital,
+    required this.profitOrLoss,
+    required this.returnPercent,
+  });
+
+  final double currentValue;
+  final double investedCapital;
+  final double profitOrLoss;
+  final double returnPercent;
+
+  bool get isProfit => profitOrLoss >= 0;
 }

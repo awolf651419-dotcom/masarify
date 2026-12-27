@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:masarify/core/reminders/reminder_platform_bridge.dart';
+import 'package:masarify/core/security/app_lock_service.dart';
 import 'package:masarify/core/update/update_models.dart';
+import 'package:masarify/core/utils/arabic_normalizer.dart';
 import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/data/models/period_range.dart';
 import 'package:masarify/presentation/widgets/update_dialog.dart';
@@ -372,6 +375,171 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
+  String _formatReminderTime(int hour, int minute) {
+    final period = hour >= 12 ? 'م' : 'ص';
+    final h12 = hour % 12 == 0 ? 12 : hour % 12;
+    final mStr = minute.toString().padLeft(2, '0');
+    return '$h12:$mStr $period';
+  }
+
+  Future<void> _toggleAppLock(BuildContext context, bool enable) async {
+    final settings = context.read<SettingsProvider>();
+    final lockService = context.read<AppLockService>();
+
+    if (enable) {
+      final pin = await showDialog<String>(
+        context: context,
+        builder: (_) => const _PinSetupDialog(title: 'إنشاء رمز سري جديد'),
+      );
+      if (pin == null || pin.length < 4 || !context.mounted) return;
+      final salt = lockService.generateSalt();
+      final hash = lockService.hashPin(pin, salt);
+      await settings.setAppLockPin(pinHash: hash, pinSalt: salt, enabled: true);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم تفعيل قفل التطبيق بالرمز السري')),
+      );
+    } else {
+      final verified = await showDialog<bool>(
+        context: context,
+        builder: (_) => _VerifyPinDialog(
+          title: 'تأكيد إيقاف القفل',
+          expectedHash: settings.appLockPinHash,
+          salt: settings.appLockPinSalt,
+          service: lockService,
+        ),
+      );
+      if (verified != true || !context.mounted) return;
+      await settings.disableAppLock();
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم إيقاف قفل التطبيق')),
+      );
+    }
+  }
+
+  Future<void> _changeAppLockPin(BuildContext context) async {
+    final settings = context.read<SettingsProvider>();
+    final lockService = context.read<AppLockService>();
+    final verified = await showDialog<bool>(
+      context: context,
+      builder: (_) => _VerifyPinDialog(
+        title: 'أدخل الرمز السري الحالي',
+        expectedHash: settings.appLockPinHash,
+        salt: settings.appLockPinSalt,
+        service: lockService,
+      ),
+    );
+    if (verified != true || !context.mounted) return;
+
+    final newPin = await showDialog<String>(
+      context: context,
+      builder: (_) => const _PinSetupDialog(title: 'تعيين رمز سري جديد'),
+    );
+    if (newPin == null || newPin.length < 4 || !context.mounted) return;
+    final salt = lockService.generateSalt();
+    final hash = lockService.hashPin(newPin, salt);
+    await settings.setAppLockPin(pinHash: hash, pinSalt: salt, enabled: true);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('تم تغيير الرمز السري بنجاح')),
+    );
+  }
+
+  Future<void> _toggleBiometric(BuildContext context, bool enable) async {
+    final settings = context.read<SettingsProvider>();
+    final lockService = context.read<AppLockService>();
+    if (!enable) {
+      await settings.setAppLockBiometricEnabled(false);
+      return;
+    }
+
+    final available = await lockService.canUseBiometrics();
+    if (!context.mounted) return;
+    if (!available) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('البصمة غير متاحة أو غير مفعلة على هذا الجهاز'),
+        ),
+      );
+      return;
+    }
+
+    final ok = await lockService.authenticateWithBiometrics(
+      title: 'تفعيل الفتح بالبصمة',
+      subtitle: 'تأكد من هويتك لتفعيل البصمة داخل مصاريفي',
+      cancelText: 'إلغاء',
+    );
+    if (!ok || !context.mounted) return;
+    await settings.setAppLockBiometricEnabled(true);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('تم تفعيل الفتح بالبصمة بنجاح')),
+    );
+  }
+
+  Future<void> _toggleDailyReminder(BuildContext context, bool enable) async {
+    final settings = context.read<SettingsProvider>();
+    final bridge = context.read<ReminderPlatformBridge>();
+
+    if (enable) {
+      await bridge.scheduleDailyReminder(
+        hour: settings.dailyBalanceReminderHour,
+        minute: settings.dailyBalanceReminderMinute,
+        title: 'تذكير تسجيل الرصيد اليومي',
+        body: 'لا تنسَ تسجيل أرصدة اليوم في مصاريفي لمتابعة الصافي والمصاريف.',
+      );
+      await settings.setDailyBalanceReminder(enabled: true);
+      if (!context.mounted) return;
+      final t = _formatReminderTime(
+        settings.dailyBalanceReminderHour,
+        settings.dailyBalanceReminderMinute,
+      );
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تم تفعيل التذكير اليومي الساعة $t')),
+      );
+    } else {
+      await bridge.cancelDailyReminder();
+      await settings.setDailyBalanceReminder(enabled: false);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم إيقاف تذكير الرصيد اليومي')),
+      );
+    }
+  }
+
+  Future<void> _pickDailyReminderTime(BuildContext context) async {
+    final settings = context.read<SettingsProvider>();
+    final bridge = context.read<ReminderPlatformBridge>();
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: settings.dailyBalanceReminderHour,
+        minute: settings.dailyBalanceReminderMinute,
+      ),
+      helpText: 'اختر وقت التذكير اليومي',
+    );
+    if (picked == null || !context.mounted) return;
+    await settings.setDailyBalanceReminder(
+      enabled: settings.dailyBalanceReminderEnabled,
+      hour: picked.hour,
+      minute: picked.minute,
+    );
+    if (settings.dailyBalanceReminderEnabled) {
+      await bridge.scheduleDailyReminder(
+        hour: picked.hour,
+        minute: picked.minute,
+        title: 'تذكير تسجيل الرصيد اليومي',
+        body: 'لا تنسَ تسجيل أرصدة اليوم في مصاريفي لمتابعة الصافي والمصاريف.',
+      );
+    }
+    if (!context.mounted) return;
+    final t = _formatReminderTime(picked.hour, picked.minute);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('تم تحديث وقت التذكير إلى $t')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsProvider>();
@@ -669,6 +837,169 @@ class SettingsScreen extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        _SectionLabel(label: 'الأمان والخصوصية'),
+        Card(
+          child: Column(
+            children: <Widget>[
+              SwitchListTile(
+                key: const Key('setting_app_lock_switch'),
+                shape: settings.appLockEnabled
+                    ? const RoundedRectangleBorder(
+                        borderRadius:
+                            BorderRadius.vertical(top: Radius.circular(16)),
+                      )
+                    : RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                secondary: _SettingIcon(
+                  icon: Icons.lock_rounded,
+                  color: const Color(0xFF0F766E),
+                ),
+                title: const Text(
+                  'قفل التطبيق برمز سري',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  settings.appLockEnabled
+                      ? 'مفعّل لحماية بياناتك المالية عند الفتح'
+                      : 'اطلب رمز PIN أو بصمة عند فتح التطبيق',
+                ),
+                value: settings.appLockEnabled,
+                onChanged: (value) => _toggleAppLock(context, value),
+              ),
+              if (settings.appLockEnabled) ...<Widget>[
+                const Divider(indent: 68),
+                ListTile(
+                  key: const Key('setting_change_pin_tile'),
+                  leading: _SettingIcon(
+                    icon: Icons.password_rounded,
+                    color: const Color(0xFF2563EB),
+                  ),
+                  title: const Text(
+                    'تغيير الرمز السري',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text('تحديث رمز القفل المكون من 4–6 أرقام'),
+                  trailing: const Icon(Icons.chevron_left_rounded),
+                  onTap: () => _changeAppLockPin(context),
+                ),
+                const Divider(indent: 68),
+                SwitchListTile(
+                  key: const Key('setting_biometric_switch'),
+                  secondary: _SettingIcon(
+                    icon: Icons.fingerprint_rounded,
+                    color: const Color(0xFF7C3AED),
+                  ),
+                  title: const Text(
+                    'الفتح بالبصمة',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text('استخدام بصمة الإصبع أو الوجه لفتح التطبيق'),
+                  value: settings.appLockBiometricEnabled,
+                  onChanged: (value) => _toggleBiometric(context, value),
+                ),
+                const Divider(indent: 68),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          _SettingIcon(
+                            icon: Icons.timer_outlined,
+                            color: const Color(0xFFD97706),
+                          ),
+                          const SizedBox(width: 14),
+                          const Expanded(
+                            child: Text(
+                              'القفل التلقائي بعد الخلفية',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: <({String label, int seconds})>[
+                          (label: 'فوراً', seconds: 0),
+                          (label: '30 ث', seconds: 30),
+                          (label: '1 د', seconds: 60),
+                          (label: '5 د', seconds: 300),
+                        ].map((item) {
+                          return ChoiceChip(
+                            label: Text(item.label),
+                            selected:
+                                settings.appLockTimeoutSeconds == item.seconds,
+                            onSelected: (_) => settings
+                                .setAppLockTimeoutSeconds(item.seconds),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        _SectionLabel(label: 'التذكيرات الذكية'),
+        Card(
+          child: Column(
+            children: <Widget>[
+              SwitchListTile(
+                key: const Key('setting_daily_reminder_switch'),
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+                ),
+                secondary: _SettingIcon(
+                  icon: Icons.notifications_active_rounded,
+                  color: const Color(0xFFEA580C),
+                ),
+                title: const Text(
+                  'تذكير يومي بتسجيل الرصيد',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'إشعار يومي لتذكيرك بتسجيل الأرصدة ومتابعة الصافي',
+                ),
+                value: settings.dailyBalanceReminderEnabled,
+                onChanged: (value) => _toggleDailyReminder(context, value),
+              ),
+              const Divider(indent: 68),
+              ListTile(
+                key: const Key('setting_daily_reminder_time_tile'),
+                shape: const RoundedRectangleBorder(
+                  borderRadius:
+                      BorderRadius.vertical(bottom: Radius.circular(16)),
+                ),
+                leading: _SettingIcon(
+                  icon: Icons.schedule_rounded,
+                  color: const Color(0xFF0284C7),
+                ),
+                title: const Text(
+                  'وقت التذكير اليومي',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  _formatReminderTime(
+                    settings.dailyBalanceReminderHour,
+                    settings.dailyBalanceReminderMinute,
+                  ),
+                ),
+                trailing: const Icon(Icons.chevron_left_rounded),
+                onTap: () => _pickDailyReminderTime(context),
               ),
             ],
           ),
@@ -1248,3 +1579,186 @@ class _CloudBackupsSheet extends StatelessWidget {
     );
   }
 }
+
+class _PinSetupDialog extends StatefulWidget {
+  const _PinSetupDialog({required this.title});
+
+  final String title;
+
+  @override
+  State<_PinSetupDialog> createState() => _PinSetupDialogState();
+}
+
+class _PinSetupDialogState extends State<_PinSetupDialog> {
+  final _controller = TextEditingController();
+  String? _firstPin;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onContinue() {
+    final pin = ArabicNormalizer.normalizeDigits(_controller.text.trim());
+    if (!RegExp(r'^\d{4,6}$').hasMatch(pin)) {
+      setState(() => _errorText = 'أدخل من 4 إلى 6 أرقام إنجليزية أو عربية');
+      return;
+    }
+
+    if (_firstPin == null) {
+      setState(() {
+        _firstPin = pin;
+        _controller.clear();
+        _errorText = null;
+      });
+    } else if (_firstPin != pin) {
+      setState(() {
+        _errorText = 'الرمز غير متطابق، أعد إدخاله';
+        _controller.clear();
+      });
+    } else {
+      Navigator.of(context).pop(pin);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isConfirmStep = _firstPin != null;
+    return AlertDialog(
+      title: Text(isConfirmStep ? 'تأكيد الرمز السري' : widget.title),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              isConfirmStep
+                  ? 'أعد إدخال نفس الرمز السري للتأكيد.'
+                  : 'اختر رمزاً سرياً مكوناً من 4 إلى 6 أرقام.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: TextField(
+                key: const Key('pin_setup_field'),
+                controller: _controller,
+                autofocus: true,
+                obscureText: true,
+                maxLength: 6,
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                onSubmitted: (_) => _onContinue(),
+                onChanged: (_) {
+                  if (_errorText != null) setState(() => _errorText = null);
+                },
+                decoration: InputDecoration(
+                  labelText: isConfirmStep ? 'تأكيد الرمز' : 'الرمز السري',
+                  errorText: _errorText,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton(
+          key: const Key('pin_confirm_button'),
+          onPressed: _onContinue,
+          child: Text(isConfirmStep ? 'حفظ القفل' : 'التالي'),
+        ),
+      ],
+    );
+  }
+}
+
+class _VerifyPinDialog extends StatefulWidget {
+  const _VerifyPinDialog({
+    required this.title,
+    required this.expectedHash,
+    required this.salt,
+    required this.service,
+  });
+
+  final String title;
+  final String expectedHash;
+  final String salt;
+  final AppLockService service;
+
+  @override
+  State<_VerifyPinDialog> createState() => _VerifyPinDialogState();
+}
+
+class _VerifyPinDialogState extends State<_VerifyPinDialog> {
+  final _controller = TextEditingController();
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onVerify() {
+    final pin = ArabicNormalizer.normalizeDigits(_controller.text.trim());
+    if (widget.service.verifyPin(
+      pin,
+      hash: widget.expectedHash,
+      salt: widget.salt,
+    )) {
+      Navigator.of(context).pop(true);
+    } else {
+      setState(() {
+        _errorText = 'الرمز السري غير صحيح';
+        _controller.clear();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SingleChildScrollView(
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: TextField(
+            key: const Key('pin_verify_field'),
+            controller: _controller,
+            autofocus: true,
+            obscureText: true,
+            maxLength: 6,
+            keyboardType: TextInputType.number,
+            textAlign: TextAlign.center,
+            onSubmitted: (_) => _onVerify(),
+            onChanged: (_) {
+              if (_errorText != null) setState(() => _errorText = null);
+            },
+            decoration: InputDecoration(
+              labelText: 'الرمز السري الحالي',
+              errorText: _errorText,
+            ),
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton(
+          key: const Key('pin_verify_button'),
+          onPressed: _onVerify,
+          child: const Text('تأكيد'),
+        ),
+      ],
+    );
+  }
+}
+

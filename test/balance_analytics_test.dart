@@ -257,4 +257,159 @@ void main() {
       expect(card.debt, 4000);
     });
   });
+
+  group('BalanceAnalytics v4 smart features (#1, #3, #4)', () {
+    test('computeReconciliation detects matched, unloggedExpenses, and unloggedIncome', () {
+      final prev = _snap(
+        date: DateTime(2026, 12, 1),
+        bank: 10000,
+        point: 0,
+        cardAvailable: 50000,
+        cardLimit: 50000,
+      ); // net = 10000
+
+      final matched = BalanceAnalytics.computeReconciliation(
+        previousSnapshot: prev,
+        currentFinalNet: 11500,
+        loggedExpenses: 500,
+        loggedIncomes: 2000,
+      );
+      expect(matched.status, ReconciliationStatus.matched);
+      expect(matched.missingExpenseAmount, 0);
+
+      final missingExp = BalanceAnalytics.computeReconciliation(
+        previousSnapshot: prev,
+        currentFinalNet: 9200,
+        loggedExpenses: 500,
+        loggedIncomes: 0,
+      );
+      expect(missingExp.status, ReconciliationStatus.unloggedExpenses);
+      expect(missingExp.missingExpenseAmount, 300);
+
+      final extraInc = BalanceAnalytics.computeReconciliation(
+        previousSnapshot: prev,
+        currentFinalNet: 10800,
+        loggedExpenses: 200,
+        loggedIncomes: 0,
+      );
+      expect(extraInc.status, ReconciliationStatus.unloggedIncome);
+      expect(extraInc.extraIncomeAmount, 1000);
+    });
+
+    test('nextOccurrenceOfDay clamps February end cleanly', () {
+      expect(
+        BalanceAnalytics.nextOccurrenceOfDay(31, DateTime(2026, 2, 10)),
+        DateTime(2026, 2, 28),
+      );
+      expect(
+        BalanceAnalytics.nextOccurrenceOfDay(15, DateTime(2026, 12, 20)),
+        DateTime(2027, 1, 15),
+      );
+      expect(
+        BalanceAnalytics.nextOccurrenceOfDay(20, DateTime(2026, 12, 20)),
+        DateTime(2026, 12, 20),
+      );
+    });
+
+    test('computeUpcomingObligations sorts dues, flags urgent, and computes projected liquidity', () {
+      final accounts = <BalanceAccount>[
+        const BalanceAccount(
+          id: 1,
+          name: 'بنك الأهلي',
+          kind: BalanceAccountKind.asset,
+          iconKey: 'bank',
+          colorValue: 0xFF16A34A,
+        ),
+        const BalanceAccount(
+          id: 6,
+          name: 'رصيد جمعية',
+          kind: BalanceAccountKind.asset,
+          iconKey: 'savings',
+          colorValue: 0xFF0D9488,
+          dueDay: 15,
+          monthlyInstallment: 2000,
+        ),
+        const BalanceAccount(
+          id: 11,
+          name: 'فيزا المشتريات',
+          kind: BalanceAccountKind.creditCard,
+          iconKey: 'credit_card',
+          colorValue: 0xFFD97706,
+          creditLimit: 50000,
+          statementDay: 25,
+          dueDay: 12,
+        ),
+      ];
+      final snap = DailyBalanceSnapshot(
+        dateKey: '2026-12-10',
+        date: DateTime(2026, 12, 10),
+        createdAt: DateTime(2026, 12, 10),
+        updatedAt: DateTime(2026, 12, 10),
+        entries: const <DailyBalanceEntry>[
+          DailyBalanceEntry(
+            accountId: 1,
+            accountNameSnapshot: 'بنك الأهلي',
+            kindSnapshot: BalanceAccountKind.asset,
+            amount: 15000,
+          ),
+          DailyBalanceEntry(
+            accountId: 11,
+            accountNameSnapshot: 'فيزا المشتريات',
+            kindSnapshot: BalanceAccountKind.creditCard,
+            amount: 46000,
+            creditLimitSnapshot: 50000,
+          ),
+        ],
+      );
+
+      final forecast = BalanceAnalytics.computeUpcomingObligations(
+        accounts,
+        snap,
+        now: DateTime(2026, 12, 10),
+      );
+      expect(forecast.obligations.length, 2);
+      expect(forecast.obligations[0].accountName, 'فيزا المشتريات');
+      expect(forecast.obligations[0].daysUntilDue, 2);
+      expect(forecast.obligations[0].amountDue, 4000);
+      expect(forecast.obligations[0].isUrgent, isTrue);
+
+      expect(forecast.obligations[1].accountName, 'رصيد جمعية');
+      expect(forecast.obligations[1].daysUntilDue, 5);
+      expect(forecast.obligations[1].amountDue, 2000);
+
+      expect(forecast.totalDueSoon, 6000);
+      expect(forecast.currentLiquidity, 15000);
+      expect(forecast.projectedLiquidityAfterDues, 9000);
+    });
+
+    test('computeGoalProgress and computeInvestmentReturn calculate accurately', () {
+      final goal = BalanceAnalytics.computeGoalProgress(
+        currentAmount: 40000,
+        targetAmount: 100000,
+        targetDate: DateTime(2027, 6, 1),
+        now: DateTime(2026, 12, 1),
+      );
+      expect(goal.progressPercent, closeTo(40.0, 0.01));
+      expect(goal.remainingAmount, 60000);
+      expect(goal.monthsRemaining, isNotNull);
+      expect(goal.requiredMonthlySaving, greaterThan(0));
+
+      final profit = BalanceAnalytics.computeInvestmentReturn(
+        currentValue: 12000,
+        investedCapital: 10000,
+      );
+      expect(profit.isProfit, isTrue);
+      expect(profit.profitOrLoss, 2000);
+      expect(profit.returnPercent, closeTo(20.0, 0.01));
+
+      final loss = BalanceAnalytics.computeInvestmentReturn(
+        currentValue: 9000,
+        investedCapital: 10000,
+      );
+      expect(loss.isProfit, isFalse);
+      expect(loss.profitOrLoss, -1000);
+      expect(loss.returnPercent, closeTo(-10.0, 0.01));
+    });
+  });
 }
+

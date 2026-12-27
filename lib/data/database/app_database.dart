@@ -15,7 +15,7 @@ class AppDatabase {
   });
 
   static const String databaseName = 'masarify.db';
-  static const int schemaVersion = 3;
+  static const int schemaVersion = 4;
 
   static const String categoriesTable = 'categories';
   static const String expensesTable = 'expenses';
@@ -125,6 +125,51 @@ class AppDatabase {
       await _createBalanceTables(db);
       await _seedDefaultBalanceAccounts(db);
     }
+    if (oldVersion < 4) {
+      await _addColumnIfMissing(
+        db,
+        balanceAccountsTable,
+        'auto_sync_family',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+      await _addColumnIfMissing(
+        db,
+        balanceAccountsTable,
+        'statement_day',
+        'INTEGER',
+      );
+      await _addColumnIfMissing(db, balanceAccountsTable, 'due_day', 'INTEGER');
+      await _addColumnIfMissing(
+        db,
+        balanceAccountsTable,
+        'monthly_installment',
+        'REAL NOT NULL DEFAULT 0',
+      );
+      await _addColumnIfMissing(
+        db,
+        balanceAccountsTable,
+        'target_amount',
+        'REAL NOT NULL DEFAULT 0',
+      );
+      await _addColumnIfMissing(
+        db,
+        balanceAccountsTable,
+        'target_date',
+        'INTEGER',
+      );
+      await _addColumnIfMissing(
+        db,
+        balanceAccountsTable,
+        'invested_capital',
+        'REAL NOT NULL DEFAULT 0',
+      );
+      await db.update(
+        balanceAccountsTable,
+        <String, Object?>{'auto_sync_family': 1},
+        where: 'name = ?',
+        whereArgs: <Object>['المصروف المتبقي للزوجة والأولاد'],
+      );
+    }
   }
 
   Future<void> _createIncomesAndFamilyTables(Database db) async {
@@ -172,7 +217,14 @@ class AppDatabase {
         credit_limit REAL NOT NULL DEFAULT 0,
         sort_order INTEGER NOT NULL DEFAULT 0,
         is_archived INTEGER NOT NULL DEFAULT 0,
-        is_default INTEGER NOT NULL DEFAULT 0
+        is_default INTEGER NOT NULL DEFAULT 0,
+        auto_sync_family INTEGER NOT NULL DEFAULT 0,
+        statement_day INTEGER,
+        due_day INTEGER,
+        monthly_installment REAL NOT NULL DEFAULT 0,
+        target_amount REAL NOT NULL DEFAULT 0,
+        target_date INTEGER,
+        invested_capital REAL NOT NULL DEFAULT 0
       )
     ''');
 
@@ -225,6 +277,13 @@ class AppDatabase {
         'sort_order': i,
         'is_archived': 0,
         'is_default': 1,
+        'auto_sync_family': seed.autoSyncFamilyAllowance ? 1 : 0,
+        'statement_day': null,
+        'due_day': null,
+        'monthly_installment': 0.0,
+        'target_amount': 0.0,
+        'target_date': null,
+        'invested_capital': 0.0,
       });
     }
     await batch.commit(noResult: true);

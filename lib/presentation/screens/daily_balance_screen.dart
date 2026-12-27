@@ -1,15 +1,22 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:masarify/core/constants/category_presets.dart';
+import 'package:masarify/core/export/balance_report_exporter.dart';
+import 'package:masarify/core/export/export_platform_bridge.dart';
 import 'package:masarify/core/utils/arabic_normalizer.dart';
 import 'package:masarify/core/utils/balance_analytics.dart';
 import 'package:masarify/core/utils/currency_formatter.dart';
 import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/data/models/balance_models.dart';
+import 'package:masarify/presentation/screens/add_edit_expense_screen.dart';
 import 'package:masarify/presentation/widgets/balance_account_editor_sheet.dart';
 import 'package:masarify/presentation/widgets/balance_line_chart.dart';
 import 'package:masarify/presentation/widgets/balance_week_compare_chart.dart';
 import 'package:masarify/state/balance_provider.dart';
+import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/family_provider.dart';
+import 'package:masarify/state/incomes_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -41,6 +48,16 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
   int _loadedAccountsSignature = 0;
   bool _hadSnapshotOnLoad = false;
 
+  // Reconciliation cache keyed by interval + current provider totals.
+  String? _reconcileCacheKey;
+  double _reconcileLoggedExpenses = 0.0;
+  double _reconcileLoggedIncomes = 0.0;
+  bool _reconcileHasResult = false;
+  bool _reconcileLoading = false;
+
+  // Tracks which unsaved date+account pairs were already auto-prefilled from Family.
+  final Set<String> _autoPrefilledFamilyKeys = <String>{};
+
   @override
   void dispose() {
     for (final c in _amountControllers.values) {
@@ -70,7 +87,18 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
 
   int _signatureFor(List<BalanceAccount> accounts) {
     return Object.hashAll(
-      accounts.map((a) => Object.hash(a.id, a.creditLimit, a.kind)),
+      accounts.map(
+        (a) => Object.hash(
+          a.id,
+          a.creditLimit,
+          a.kind,
+          a.autoSyncFamilyAllowance,
+          a.dueDay,
+          a.statementDay,
+          a.targetAmount,
+          a.investedCapital,
+        ),
+      ),
     );
   }
 
@@ -137,6 +165,81 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
     if (copyNote) {
       _noteController.text = snapshot?.note ?? '';
     }
+  }
+
+  void _refreshReconciliationIfNeeded(
+    BalanceProvider provider,
+    DailyBalanceSnapshot? prevSnap,
+    ExpensesProvider expensesProvider,
+    IncomesProvider incomesProvider, {
+    bool force = false,
+  }) {
+    if (prevSnap == null) {
+      _reconcileCacheKey = null;
+      _reconcileHasResult = false;
+      return;
+    }
+    final cacheKey =
+        '${prevSnap.dateKey}->${provider.selectedDateKey}:${expensesProvider.totalAmount.toStringAsFixed(2)}:${incomesProvider.totalIncome.toStringAsFixed(2)}';
+    if (!force && (_reconcileCacheKey == cacheKey || _reconcileLoading)) {
+      return;
+    }
+    _reconcileCacheKey = cacheKey;
+    _reconcileLoading = true;
+    final prevEnd = DateTime(
+      prevSnap.date.year,
+      prevSnap.date.month,
+      prevSnap.date.day + 1,
+    );
+    final currentEnd = DateTime(
+      provider.selectedDate.year,
+      provider.selectedDate.month,
+      provider.selectedDate.day + 1,
+    );
+    Future.microtask(() async {
+      final expTotal = await expensesProvider.totalExpensesBetween(
+        prevEnd,
+        currentEnd,
+      );
+      final incTotal = await incomesProvider.totalIncomesBetween(
+        prevEnd,
+        currentEnd,
+      );
+      if (!mounted || _reconcileCacheKey != cacheKey) return;
+      setState(() {
+        _reconcileLoggedExpenses = expTotal;
+        _reconcileLoggedIncomes = incTotal;
+        _reconcileHasResult = true;
+        _reconcileLoading = false;
+      });
+    });
+  }
+
+  void _maybeAutoPrefillFamilyAllowance(
+    BalanceProvider provider,
+    BalanceAccount acc,
+    double familyRemaining,
+    bool hasSavedToday,
+  ) {
+    final id = acc.id;
+    if (hasSavedToday || !acc.autoSyncFamilyAllowance || id == null) return;
+    if (familyRemaining <= 0) return;
+    final key = '${provider.selectedDateKey}:$id';
+    if (_autoPrefilledFamilyKeys.contains(key)) return;
+    final ctrl = _amountControllers[id];
+    if (ctrl == null || ctrl.text.trim().isNotEmpty) {
+      _autoPrefilledFamilyKeys.add(key);
+      return;
+    }
+    _autoPrefilledFamilyKeys.add(key);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (ctrl.text.trim().isEmpty) {
+        setState(() {
+          ctrl.text = _formatPlain(familyRemaining);
+        });
+      }
+    });
   }
 
   ({
@@ -231,8 +334,187 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
     );
     if (!context.mounted) return;
     _loadedDateKey = null; // Force clean reload from persisted snapshot
+    _reconcileCacheKey = null;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('تم حفظ الرصيد اليومي بنجاح')),
+    );
+  }
+
+  Future<void> _openQuickReconcileExpense(
+    BuildContext context,
+    BalanceProvider provider,
+    DailyBalanceSnapshot? prevSnap,
+    double missingAmount,
+  ) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AddEditExpenseScreen(
+          initialAmount: missingAmount,
+          initialTitle: 'فرق جرد يومي',
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    _refreshReconciliationIfNeeded(
+      provider,
+      prevSnap,
+      context.read<ExpensesProvider>(),
+      context.read<IncomesProvider>(),
+      force: true,
+    );
+  }
+
+  Future<void> _showExportReportSheet(
+    BuildContext context,
+    BalanceProvider provider,
+    String currency,
+  ) async {
+    final exportBridge = context.read<ExportPlatformBridge>();
+    final periodLabel = switch (provider.rangePreset) {
+      BalanceRangePreset.singleMonth => provider.activeMonth.labelAr,
+      _ => provider.rangePreset.labelAr,
+    };
+    final snapshots = provider.filteredSnapshots.isNotEmpty
+        ? provider.filteredSnapshots
+        : provider.snapshots;
+    final obligations = BalanceAnalytics.computeUpcomingObligations(
+      provider.allAccounts,
+      provider.latestSnapshot,
+    );
+    final fileName =
+        'masarify_balance_${provider.activeMonth.year}_${provider.activeMonth.month.toString().padLeft(2, '0')}.csv';
+
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheetCtx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              'تصدير تقرير الرصيد اليومي',
+              style: Theme.of(sheetCtx).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'الفترة: $periodLabel · عدد الأيام: ${snapshots.length}',
+              style: Theme.of(sheetCtx).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(sheetCtx).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 14),
+            ListTile(
+              key: const Key('export_csv_button'),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              leading: const Icon(Icons.table_chart_rounded,
+                  color: Color(0xFF16A34A)),
+              title: const Text(
+                'تصدير Excel (CSV)',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text('مشاركة ملف متوافق مع Excel باللغة العربية'),
+              onTap: () async {
+                Navigator.of(sheetCtx).pop();
+                final csv = BalanceReportExporter.buildCsv(
+                  provider.allAccounts,
+                  snapshots,
+                  periodLabel: periodLabel,
+                  currencySymbol: currency,
+                );
+                final ok = await exportBridge.shareTextFile(
+                  fileName: fileName,
+                  mimeType: 'text/csv',
+                  content: csv,
+                );
+                if (!context.mounted) return;
+                if (!ok) {
+                  await Clipboard.setData(ClipboardData(text: csv));
+                }
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      ok
+                          ? 'تم تجهيز ملف CSV للمشاركة بنجاح'
+                          : 'تم نسخ التقرير (CSV) إلى الحافظة',
+                    ),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              key: const Key('export_pdf_button'),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              leading: const Icon(Icons.picture_as_pdf_rounded,
+                  color: Color(0xFFDC2626)),
+              title: const Text(
+                'طباعة / حفظ كـ PDF',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text('تقرير عربي منسق يشمل الجدول والالتزامات'),
+              onTap: () async {
+                Navigator.of(sheetCtx).pop();
+                final html = BalanceReportExporter.buildPrintableHtml(
+                  provider.allAccounts,
+                  snapshots,
+                  periodLabel: periodLabel,
+                  currencySymbol: currency,
+                  insights: provider.periodInsights,
+                  obligations: obligations,
+                );
+                final ok = await exportBridge.printHtmlToPdf(
+                  jobName: 'تقرير الرصيد اليومي - $periodLabel',
+                  htmlContent: html,
+                );
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      ok
+                          ? 'تم فتح معاينة الطباعة والحفظ كـ PDF'
+                          : 'ميزة الطباعة غير متاحة على هذه المنصة',
+                    ),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              key: const Key('copy_csv_button'),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              leading: const Icon(Icons.copy_rounded, color: Color(0xFF2563EB)),
+              title: const Text(
+                'نسخ التقرير (CSV)',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text('نسخ النص مباشرة إلى الحافظة'),
+              onTap: () async {
+                Navigator.of(sheetCtx).pop();
+                final csv = BalanceReportExporter.buildCsv(
+                  provider.allAccounts,
+                  snapshots,
+                  periodLabel: periodLabel,
+                  currencySymbol: currency,
+                );
+                await Clipboard.setData(ClipboardData(text: csv));
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('تم نسخ التقرير (CSV) إلى الحافظة'),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -248,6 +530,13 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
       iconKey: res.iconKey,
       colorValue: res.colorValue,
       creditLimit: res.creditLimit,
+      autoSyncFamilyAllowance: res.autoSyncFamilyAllowance,
+      statementDay: res.statementDay,
+      dueDay: res.dueDay,
+      monthlyInstallment: res.monthlyInstallment,
+      targetAmount: res.targetAmount,
+      targetDate: res.targetDate,
+      investedCapital: res.investedCapital,
     );
   }
 
@@ -265,6 +554,16 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
         iconKey: res.iconKey,
         colorValue: res.colorValue,
         creditLimit: res.creditLimit,
+        autoSyncFamilyAllowance: res.autoSyncFamilyAllowance,
+        statementDay: res.statementDay,
+        clearStatementDay: res.statementDay == null,
+        dueDay: res.dueDay,
+        clearDueDay: res.dueDay == null,
+        monthlyInstallment: res.monthlyInstallment,
+        targetAmount: res.targetAmount,
+        targetDate: res.targetDate,
+        clearTargetDate: res.targetDate == null,
+        investedCapital: res.investedCapital,
       ),
     );
   }
@@ -391,6 +690,11 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
     BalanceProvider provider,
     String currency,
   ) {
+    final expensesProvider = context.watch<ExpensesProvider>();
+    final incomesProvider = context.watch<IncomesProvider>();
+    final familyProvider = context.watch<FamilyProvider>();
+    final settingsProvider = context.watch<SettingsProvider>();
+
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
@@ -401,6 +705,38 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
         prevSnap != null ? (live.finalNet - prevSnap.finalNetTotal) : null;
     final hasSavedToday = provider.selectedDateSnapshot != null;
     final recentSnapshots = provider.snapshots.reversed.take(10).toList();
+
+    _refreshReconciliationIfNeeded(
+      provider,
+      prevSnap,
+      expensesProvider,
+      incomesProvider,
+    );
+
+    final reconciliation = (prevSnap != null && _reconcileHasResult)
+        ? BalanceAnalytics.computeReconciliation(
+            previousSnapshot: prevSnap,
+            currentFinalNet: live.finalNet,
+            loggedExpenses: _reconcileLoggedExpenses,
+            loggedIncomes: _reconcileLoggedIncomes,
+          )
+        : null;
+
+    final familyRem = familyProvider
+        .totalRemainingFamilyAllowances(expensesProvider.currentRange);
+    final familyCount =
+        familyProvider.memberSummaryCount(expensesProvider.currentRange);
+
+    final obligationsForecast = BalanceAnalytics.computeUpcomingObligations(
+      provider.allAccounts,
+      provider.latestSnapshot,
+      liveAmountsByAccountId: live.amounts,
+      liveLimitsByAccountId: live.limits,
+    );
+
+    final showReminderBanner = settingsProvider.dailyBalanceReminderEnabled &&
+        !provider.hasLoggedToday &&
+        DateTime.now().hour >= settingsProvider.dailyBalanceReminderHour;
 
     return ListView(
       key: const ValueKey<String>('balance_record_view'),
@@ -458,6 +794,34 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
             ),
           ),
         ),
+        if (showReminderBanner) ...<Widget>[
+          const SizedBox(height: 8),
+          Card(
+            key: const Key('daily_balance_reminder_banner'),
+            color: const Color(0xFFEA580C).withValues(alpha: 0.12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: <Widget>[
+                  const Icon(
+                    Icons.notifications_active_rounded,
+                    color: Color(0xFFEA580C),
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'تذكير: لم تسجّل أرصدة اليوم بعد، احفظها الآن لمتابعة الصافي.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 10),
         // Live Hero Summary Card
         Container(
@@ -652,6 +1016,27 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
             ],
           ),
         ),
+        if (reconciliation != null) ...<Widget>[
+          const SizedBox(height: 10),
+          _ReconciliationCard(
+            result: reconciliation,
+            currencySymbol: currency,
+            previousDate: prevSnap!.date,
+            onLogMissingExpense: () => _openQuickReconcileExpense(
+              context,
+              provider,
+              prevSnap,
+              reconciliation.missingExpenseAmount,
+            ),
+          ),
+        ],
+        if (obligationsForecast.obligations.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          _UpcomingObligationsCard(
+            forecast: obligationsForecast,
+            currencySymbol: currency,
+          ),
+        ],
         const SizedBox(height: 12),
         if (accounts.isEmpty)
           const Card(
@@ -684,6 +1069,30 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
             final utilRatio = (acc.isCreditCard && limitVal > 0)
                 ? (debtVal / limitVal).clamp(0.0, 1.0)
                 : 0.0;
+
+            if (acc.autoSyncFamilyAllowance) {
+              _maybeAutoPrefillFamilyAllowance(
+                provider,
+                acc,
+                familyRem,
+                hasSavedToday,
+              );
+            }
+
+            final signedVal = live.amounts[id] ?? 0.0;
+            final goal = (!acc.isCreditCard && acc.targetAmount > 0)
+                ? BalanceAnalytics.computeGoalProgress(
+                    currentAmount: signedVal,
+                    targetAmount: acc.targetAmount,
+                    targetDate: acc.targetDate,
+                  )
+                : null;
+            final roi = (!acc.isCreditCard && acc.investedCapital > 0)
+                ? BalanceAnalytics.computeInvestmentReturn(
+                    currentValue: signedVal,
+                    investedCapital: acc.investedCapital,
+                  )
+                : null;
 
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -728,6 +1137,50 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
                           ),
                         ],
                       ),
+                      if (acc.autoSyncFamilyAllowance) ...<Widget>[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: <Widget>[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0284C7)
+                                    .withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                familyCount > 0
+                                    ? 'مربوط بالأسرة · المتبقي: ${CurrencyFormatter.format(familyRem, symbol: currency)}'
+                                    : 'مربوط بالأسرة (أضف أعضاء من تبويب الأسرة)',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: const Color(0xFF0369A1),
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            ActionChip(
+                              key: Key('sync_family_allowance_button_$id'),
+                              avatar: const Icon(
+                                Icons.sync_rounded,
+                                size: 16,
+                                color: Color(0xFF0284C7),
+                              ),
+                              label: const Text('سحب من الأسرة'),
+                              onPressed: () {
+                                setState(() {
+                                  amountCtrl.text = _formatPlain(familyRem);
+                                });
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       if (acc.isCreditCard) ...<Widget>[
                         Directionality(
@@ -825,6 +1278,18 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
                                   ),
                                 ),
                               ],
+                              if (acc.statementDay != null ||
+                                  acc.dueDay != null) ...<Widget>[
+                                const SizedBox(height: 4),
+                                Text(
+                                  '${acc.statementDay != null ? "كشف الحساب: يوم ${acc.statementDay}" : ""}'
+                                  '${acc.statementDay != null && acc.dueDay != null ? " · " : ""}'
+                                  '${acc.dueDay != null ? "السداد: يوم ${acc.dueDay}" : ""}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -909,6 +1374,108 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
                           ),
                         ),
                       ],
+                      if (goal != null) ...<Widget>[
+                        const SizedBox(height: 10),
+                        Container(
+                          key: Key('goal_progress_$id'),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: colors.primary.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Text(
+                                      'الهدف الادخاري: ${CurrencyFormatter.format(goal.targetAmount, symbol: currency)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.labelSmall?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${goal.progressPercent.toStringAsFixed(0)}%',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: colors.primary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(5),
+                                child: LinearProgressIndicator(
+                                  value: (goal.progressPercent / 100.0)
+                                      .clamp(0.0, 1.0),
+                                  minHeight: 6,
+                                  color: colors.primary,
+                                  backgroundColor: colors.outlineVariant
+                                      .withValues(alpha: 0.35),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                goal.remainingAmount <= 0
+                                    ? 'تم تحقيق الهدف بالكامل!'
+                                    : 'المتبقي: ${CurrencyFormatter.format(goal.remainingAmount, symbol: currency)}'
+                                        '${goal.requiredMonthlySaving != null && goal.requiredMonthlySaving! > 0 ? " · المطلوب شهرياً: ${CurrencyFormatter.format(goal.requiredMonthlySaving!, symbol: currency)}" : ""}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (roi != null) ...<Widget>[
+                        const SizedBox(height: 8),
+                        Container(
+                          key: Key('investment_roi_$id'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: (roi.isProfit
+                                    ? const Color(0xFF16A34A)
+                                    : const Color(0xFFDC2626))
+                                .withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: <Widget>[
+                              Text(
+                                'رأس المال: ${CurrencyFormatter.format(roi.investedCapital, symbol: currency)}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: Text(
+                                  '${roi.isProfit ? "+" : ""}${CurrencyFormatter.format(roi.profitOrLoss, symbol: currency)} (${roi.isProfit ? "+" : ""}${roi.returnPercent.toStringAsFixed(1)}%)',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: roi.isProfit
+                                        ? const Color(0xFF15803D)
+                                        : colors.error,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -934,12 +1501,25 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
         ),
         if (recentSnapshots.isNotEmpty) ...<Widget>[
           const SizedBox(height: 20),
-          Text(
-            'أحدث الأيام المسجلة (${provider.snapshots.length})',
-            style: theme.textTheme.titleSmall?.copyWith(
-              color: colors.onSurfaceVariant,
-              fontWeight: FontWeight.w700,
-            ),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  'أحدث الأيام المسجلة (${provider.snapshots.length})',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                key: const Key('export_record_report_button'),
+                onPressed: () =>
+                    _showExportReportSheet(context, provider, currency),
+                icon: const Icon(Icons.ios_share_rounded, size: 17),
+                label: const Text('تصدير'),
+              ),
+            ],
           ),
           const SizedBox(height: 8),
           ...recentSnapshots.map((snap) {
@@ -1059,7 +1639,18 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
             if (sel.isNotEmpty) provider.setChartMode(sel.first);
           },
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: OutlinedButton.icon(
+            key: const Key('export_balance_report_button'),
+            onPressed: () =>
+                _showExportReportSheet(context, provider, currency),
+            icon: const Icon(Icons.ios_share_rounded, size: 17),
+            label: const Text('تصدير تقرير شهري (CSV / PDF)'),
+          ),
+        ),
+        const SizedBox(height: 8),
 
         // Metric chips (not needed on Distribution view)
         if (provider.chartMode != BalanceChartMode.assetDistribution) ...<Widget>[
@@ -1643,9 +2234,27 @@ class _DailyBalanceScreenState extends State<DailyBalanceScreen> {
                                   ),
                                 ),
                                 Text(
-                                  acc.isCreditCard && acc.creditLimit > 0
-                                      ? '${acc.kind.labelAr} · الحد: ${CurrencyFormatter.format(acc.creditLimit, symbol: currency)}'
-                                      : acc.kind.labelAr,
+                                  () {
+                                    final parts = <String>[acc.kind.labelAr];
+                                    if (acc.isCreditCard && acc.creditLimit > 0) {
+                                      parts.add(
+                                        'الحد: ${CurrencyFormatter.formatCompact(acc.creditLimit)}',
+                                      );
+                                    }
+                                    if (acc.autoSyncFamilyAllowance) {
+                                      parts.add('ربط الأسرة');
+                                    }
+                                    if (acc.dueDay != null) {
+                                      parts.add('سداد يوم ${acc.dueDay}');
+                                    }
+                                    if (acc.targetAmount > 0) {
+                                      parts.add('هدف');
+                                    }
+                                    if (acc.investedCapital > 0) {
+                                      parts.add('ROI');
+                                    }
+                                    return parts.join(' · ');
+                                  }(),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.labelSmall?.copyWith(
@@ -1952,3 +2561,251 @@ class _BalanceDonutPainter extends CustomPainter {
   bool shouldRepaint(covariant _BalanceDonutPainter oldDelegate) =>
       oldDelegate.items != items || oldDelegate.trackColor != trackColor;
 }
+
+class _ReconciliationCard extends StatelessWidget {
+  const _ReconciliationCard({
+    required this.result,
+    required this.currencySymbol,
+    required this.previousDate,
+    required this.onLogMissingExpense,
+  });
+
+  final ReconciliationResult result;
+  final String currencySymbol;
+  final DateTime previousDate;
+  final VoidCallback onLogMissingExpense;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    final (IconData icon, Color accent, String title) = switch (result.status) {
+      ReconciliationStatus.matched => (
+          Icons.verified_rounded,
+          const Color(0xFF16A34A),
+          'مطابق 100% مع المصروفات والدخل',
+        ),
+      ReconciliationStatus.unloggedExpenses => (
+          Icons.warning_amber_rounded,
+          const Color(0xFFD97706),
+          'مصاريف غير مسجلة: ${CurrencyFormatter.format(result.missingExpenseAmount, symbol: currencySymbol)}',
+        ),
+      ReconciliationStatus.unloggedIncome => (
+          Icons.trending_up_rounded,
+          const Color(0xFF2563EB),
+          'زيادة غير مسجلة: +${CurrencyFormatter.format(result.extraIncomeAmount, symbol: currencySymbol)}',
+        ),
+    };
+
+    return Card(
+      key: const Key('reconciliation_card'),
+      color: accent.withValues(alpha: 0.10),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(icon, color: accent, size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'منذ ${DatePeriodCalculator.formatShortDate(previousDate)} · تغيّر الرصيد: ${CurrencyFormatter.formatCompact(result.actualBalanceChange)} · المتوقع (الدخل − المصروف): ${CurrencyFormatter.formatCompact(result.expectedChange)}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            if (result.status == ReconciliationStatus.unloggedExpenses) ...<Widget>[
+              const SizedBox(height: 10),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: FilledButton.tonalIcon(
+                  key: const Key('reconcile_log_expense_button'),
+                  onPressed: onLogMissingExpense,
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                  label: const Text('تسجيل الفرق كمصروف'),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _UpcomingObligationsCard extends StatelessWidget {
+  const _UpcomingObligationsCard({
+    required this.forecast,
+    required this.currencySymbol,
+  });
+
+  final ObligationsForecast forecast;
+  final String currencySymbol;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final hasUrgent = forecast.obligations.any((o) => o.isUrgent);
+
+    return Card(
+      key: const Key('upcoming_obligations_card'),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(
+                  hasUrgent
+                      ? Icons.notification_important_rounded
+                      : Icons.event_note_rounded,
+                  color: hasUrgent ? colors.error : colors.primary,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'مواعيد السداد والأقساط القادمة',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ...forecast.obligations.map((o) {
+              final badgeColor = o.isUrgent
+                  ? colors.error
+                  : (o.daysUntilDue <= 10
+                      ? const Color(0xFFD97706)
+                      : colors.primary);
+              final daysLabel = o.daysUntilDue == 0
+                  ? 'اليوم'
+                  : 'متبقي ${o.daysUntilDue} يوم';
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            o.accountName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          Text(
+                            o.nextStatementDate != null
+                                ? 'الكشف: ${DatePeriodCalculator.formatShortDate(o.nextStatementDate!)} · السداد: ${DatePeriodCalculator.formatShortDate(o.nextDueDate)}'
+                                : 'السداد: ${DatePeriodCalculator.formatShortDate(o.nextDueDate)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: <Widget>[
+                        Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Text(
+                            CurrencyFormatter.format(
+                              o.amountDue,
+                              symbol: currencySymbol,
+                            ),
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: o.isUrgent ? colors.error : colors.onSurface,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: badgeColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            daysLabel,
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: badgeColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }),
+            const Divider(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                Text(
+                  'السيولة المتوقعة بعد السداد (30 يوم)',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text(
+                    CurrencyFormatter.format(
+                      forecast.projectedLiquidityAfterDues,
+                      symbol: currencySymbol,
+                    ),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: forecast.projectedLiquidityAfterDues < 0
+                          ? colors.error
+                          : colors.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+

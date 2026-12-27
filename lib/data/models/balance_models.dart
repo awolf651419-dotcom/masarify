@@ -34,6 +34,13 @@ class BalanceAccount {
     this.sortOrder = 0,
     this.isArchived = false,
     this.isDefault = false,
+    this.autoSyncFamilyAllowance = false,
+    this.statementDay,
+    this.dueDay,
+    this.monthlyInstallment = 0.0,
+    this.targetAmount = 0.0,
+    this.targetDate,
+    this.investedCapital = 0.0,
   });
 
   final int? id;
@@ -45,6 +52,27 @@ class BalanceAccount {
   final int sortOrder;
   final bool isArchived;
   final bool isDefault;
+
+  /// Suggestion 2: auto-pull remaining allowance from Family screen.
+  final bool autoSyncFamilyAllowance;
+
+  /// Suggestion 3: monthly credit-card statement closing day (1..31).
+  final int? statementDay;
+
+  /// Suggestion 3: monthly payment due day (1..31) for cards / gam'iya / installments.
+  final int? dueDay;
+
+  /// Suggestion 3: expected monthly installment for non-credit-card accounts.
+  final double monthlyInstallment;
+
+  /// Suggestion 4: savings goal target amount (e.g. apartment / piggy bank).
+  final double targetAmount;
+
+  /// Suggestion 4: optional target deadline date.
+  final DateTime? targetDate;
+
+  /// Suggestion 4: invested capital/principal for ROI tracking (e.g. Thndr).
+  final double investedCapital;
 
   IconData get icon => CategoryPresets.iconForKey(iconKey);
   Color get color => Color(colorValue);
@@ -61,6 +89,16 @@ class BalanceAccount {
     int? sortOrder,
     bool? isArchived,
     bool? isDefault,
+    bool? autoSyncFamilyAllowance,
+    int? statementDay,
+    bool clearStatementDay = false,
+    int? dueDay,
+    bool clearDueDay = false,
+    double? monthlyInstallment,
+    double? targetAmount,
+    DateTime? targetDate,
+    bool clearTargetDate = false,
+    double? investedCapital,
   }) {
     return BalanceAccount(
       id: id ?? this.id,
@@ -72,6 +110,15 @@ class BalanceAccount {
       sortOrder: sortOrder ?? this.sortOrder,
       isArchived: isArchived ?? this.isArchived,
       isDefault: isDefault ?? this.isDefault,
+      autoSyncFamilyAllowance:
+          autoSyncFamilyAllowance ?? this.autoSyncFamilyAllowance,
+      statementDay:
+          clearStatementDay ? null : (statementDay ?? this.statementDay),
+      dueDay: clearDueDay ? null : (dueDay ?? this.dueDay),
+      monthlyInstallment: monthlyInstallment ?? this.monthlyInstallment,
+      targetAmount: targetAmount ?? this.targetAmount,
+      targetDate: clearTargetDate ? null : (targetDate ?? this.targetDate),
+      investedCapital: investedCapital ?? this.investedCapital,
     );
   }
 
@@ -85,10 +132,21 @@ class BalanceAccount {
         'sort_order': sortOrder,
         'is_archived': isArchived ? 1 : 0,
         'is_default': isDefault ? 1 : 0,
+        'auto_sync_family': autoSyncFamilyAllowance ? 1 : 0,
+        'statement_day': statementDay,
+        'due_day': dueDay,
+        'monthly_installment': monthlyInstallment,
+        'target_amount': targetAmount,
+        'target_date': targetDate?.millisecondsSinceEpoch,
+        'invested_capital': investedCapital,
       };
 
   factory BalanceAccount.fromMap(Map<String, Object?> map) {
     final limitRaw = map['credit_limit'];
+    final instRaw = map['monthly_installment'];
+    final targetRaw = map['target_amount'];
+    final capitalRaw = map['invested_capital'];
+    final targetDateRaw = map['target_date'];
     return BalanceAccount(
       id: map['id'] as int?,
       name: (map['name'] as String?) ?? '',
@@ -99,6 +157,15 @@ class BalanceAccount {
       sortOrder: (map['sort_order'] as int?) ?? 0,
       isArchived: ((map['is_archived'] as int?) ?? 0) == 1,
       isDefault: ((map['is_default'] as int?) ?? 0) == 1,
+      autoSyncFamilyAllowance: ((map['auto_sync_family'] as int?) ?? 0) == 1,
+      statementDay: map['statement_day'] as int?,
+      dueDay: map['due_day'] as int?,
+      monthlyInstallment: instRaw is num ? instRaw.toDouble() : 0.0,
+      targetAmount: targetRaw is num ? targetRaw.toDouble() : 0.0,
+      targetDate: targetDateRaw is int
+          ? DateTime.fromMillisecondsSinceEpoch(targetDateRaw)
+          : null,
+      investedCapital: capitalRaw is num ? capitalRaw.toDouble() : 0.0,
     );
   }
 
@@ -112,10 +179,21 @@ class BalanceAccount {
         'sortOrder': sortOrder,
         'isArchived': isArchived,
         'isDefault': isDefault,
+        'autoSyncFamilyAllowance': autoSyncFamilyAllowance,
+        'statementDay': statementDay,
+        'dueDay': dueDay,
+        'monthlyInstallment': monthlyInstallment,
+        'targetAmount': targetAmount,
+        'targetDate': targetDate?.toIso8601String(),
+        'investedCapital': investedCapital,
       };
 
   factory BalanceAccount.fromJson(Map<String, dynamic> json) {
     final limitRaw = json['creditLimit'];
+    final instRaw = json['monthlyInstallment'];
+    final targetRaw = json['targetAmount'];
+    final capitalRaw = json['investedCapital'];
+    final targetDateStr = json['targetDate'] as String?;
     return BalanceAccount(
       id: json['id'] as int?,
       name: (json['name'] as String?) ?? '',
@@ -126,6 +204,13 @@ class BalanceAccount {
       sortOrder: (json['sortOrder'] as int?) ?? 0,
       isArchived: json['isArchived'] == true,
       isDefault: json['isDefault'] == true,
+      autoSyncFamilyAllowance: json['autoSyncFamilyAllowance'] == true,
+      statementDay: (json['statementDay'] as num?)?.toInt(),
+      dueDay: (json['dueDay'] as num?)?.toInt(),
+      monthlyInstallment: instRaw is num ? instRaw.toDouble() : 0.0,
+      targetAmount: targetRaw is num ? targetRaw.toDouble() : 0.0,
+      targetDate: targetDateStr != null ? DateTime.tryParse(targetDateStr) : null,
+      investedCapital: capitalRaw is num ? capitalRaw.toDouble() : 0.0,
     );
   }
 }

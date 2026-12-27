@@ -62,6 +62,11 @@ class BalanceProvider extends ChangeNotifier {
   DailyBalanceSnapshot? get latestSnapshot =>
       _snapshots.isEmpty ? null : _snapshots.last;
 
+  bool get hasLoggedToday {
+    final todayKey = DailyBalanceSnapshot.formatDateKey(_clock());
+    return snapshotForDateKey(todayKey) != null;
+  }
+
   DailyBalanceSnapshot? snapshotForDateKey(String dateKey) {
     for (final s in _snapshots) {
       if (s.dateKey == dateKey) return s;
@@ -296,6 +301,13 @@ class BalanceProvider extends ChangeNotifier {
     required String iconKey,
     required int colorValue,
     double creditLimit = 0.0,
+    bool autoSyncFamilyAllowance = false,
+    int? statementDay,
+    int? dueDay,
+    double monthlyInstallment = 0.0,
+    double targetAmount = 0.0,
+    DateTime? targetDate,
+    double investedCapital = 0.0,
   }) async {
     final created = await _repository.insertAccount(
       BalanceAccount(
@@ -308,6 +320,16 @@ class BalanceProvider extends ChangeNotifier {
             : 0.0,
         isDefault: false,
         isArchived: false,
+        autoSyncFamilyAllowance:
+            kind == BalanceAccountKind.creditCard ? false : autoSyncFamilyAllowance,
+        statementDay: kind == BalanceAccountKind.creditCard ? statementDay : null,
+        dueDay: dueDay,
+        monthlyInstallment: kind == BalanceAccountKind.creditCard
+            ? 0.0
+            : (monthlyInstallment < 0 ? 0.0 : monthlyInstallment),
+        targetAmount: targetAmount < 0 ? 0.0 : targetAmount,
+        targetDate: targetDate,
+        investedCapital: investedCapital < 0 ? 0.0 : investedCapital,
       ),
     );
     await _reloadInternal();
