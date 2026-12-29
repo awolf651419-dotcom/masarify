@@ -1,7 +1,7 @@
 /// Fallback installed version used when native package info is unavailable
 /// (for example in unit or widget tests).
-const String kFallbackVersionName = '1.2.1';
-const int kFallbackVersionCode = 4;
+const String kFallbackVersionName = '1.3.0';
+const int kFallbackVersionCode = 5;
 
 /// Default public OTA manifest URL pointing to `version.json` on `main`.
 const String kDefaultUpdateManifestUrl =

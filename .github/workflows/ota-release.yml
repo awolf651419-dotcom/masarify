@@ -1,0 +1,186 @@
+name: Build & Publish OTA Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: 'ملاحظات التحديث (تظهر للمستخدم داخل التطبيق)'
+        required: false
+        default: 'تحديث (v1.3.0): قراءة إشعارات البنوك وفودافون كاش وإنستاباي تلقائياً محلياً، دفتر الديون والسلف (ليّا/عليّا) مع الدفعات الجزئية، مقارنة الشهور وتوقع نهاية الشهر وتصدير تقارير المصروفات CSV/PDF، والنسخ الاحتياطي السحابي التلقائي.'
+      mandatory:
+        description: 'تحديث إجباري؟'
+        type: boolean
+        required: false
+        default: false
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build_and_publish_ota:
+    name: Build Signed APKs & Update OTA Manifest
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=0
+          for var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Missing GitHub Secret: $var"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Please add KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter 3.50.0
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: 'stable'
+          cache: true
+
+      - name: Configure release signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir -p android/keystores
+          echo "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > android/keystores/masarify-release.jks
+          cat <<EOF > android/key.properties
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          storeFile=${{ github.workspace }}/android/keystores/masarify-release.jks
+          EOF
+
+      - name: Install dependencies & verify tests
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Parse version from pubspec.yaml
+        id: ver
+        run: |
+          raw=$(grep -E '^version:' pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          vname="${raw%%+*}"
+          vcode="${raw##*+}"
+          echo "version_name=$vname" >> "$GITHUB_OUTPUT"
+          echo "version_code=$vcode" >> "$GITHUB_OUTPUT"
+          echo "Detected version: v$vname+$vcode"
+
+      - name: Build signed release APKs
+        run: |
+          flutter build apk --split-per-abi --release
+          flutter build apk --release
+
+      - name: Compute APK SHA-256 checksums
+        id: hash
+        run: |
+          arm64_apk="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          univ_apk="build/app/outputs/flutter-apk/app-release.apk"
+          arm64_sha=$(sha256sum "$arm64_apk" | awk '{print $1}')
+          univ_sha=$(sha256sum "$univ_apk" | awk '{print $1}')
+          echo "arm64_sha=$arm64_sha" >> "$GITHUB_OUTPUT"
+          echo "univ_sha=$univ_sha" >> "$GITHUB_OUTPUT"
+          echo "arm64Sha256=$arm64_sha"
+          echo "universalSha256=$univ_sha"
+
+      - name: Publish APKs to ota-releases branch
+        env:
+          VNAME: ${{ steps.ver.outputs.version_name }}
+        run: |
+          mkdir -p /tmp/ota_apks
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "/tmp/ota_apks/masarify-v${VNAME}-arm64.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "/tmp/ota_apks/masarify-v${VNAME}.apk"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin ota-releases >/dev/null 2>&1; then
+            git fetch origin ota-releases
+            git checkout -B ota-releases origin/ota-releases
+          else
+            git checkout --orphan ota-releases
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+
+          cp "/tmp/ota_apks/masarify-v${VNAME}-arm64.apk" .
+          cp "/tmp/ota_apks/masarify-v${VNAME}.apk" .
+          git add "masarify-v${VNAME}-arm64.apk" "masarify-v${VNAME}.apk"
+          git commit -m "ota: publish v${VNAME} signed APKs [skip ci]" || true
+          git push origin ota-releases
+
+      - name: Update version.json on main
+        env:
+          VNAME: ${{ steps.ver.outputs.version_name }}
+          VCODE: ${{ steps.ver.outputs.version_code }}
+          ARM64_SHA: ${{ steps.hash.outputs.arm64_sha }}
+          UNIV_SHA: ${{ steps.hash.outputs.univ_sha }}
+          NOTES_INPUT: ${{ github.event.inputs.release_notes }}
+          MANDATORY_INPUT: ${{ github.event.inputs.mandatory }}
+          REPO: ${{ github.repository }}
+        run: |
+          git checkout main
+          git pull origin main
+
+          python3 - <<'PY'
+          import datetime, json, os
+
+          with open('version.json', 'r', encoding='utf-8') as f:
+              data = json.load(f)
+
+          vname = os.environ['VNAME']
+          vcode = int(os.environ['VCODE'])
+          repo = os.environ['REPO']
+          notes = os.environ.get('NOTES_INPUT', '').strip() or data.get('releaseNotes', '')
+          mandatory = os.environ.get('MANDATORY_INPUT', 'false').lower() == 'true'
+
+          data['versionCode'] = vcode
+          data['versionName'] = vname
+          data['arm64ApkUrl'] = f'https://raw.githubusercontent.com/{repo}/ota-releases/masarify-v{vname}-arm64.apk'
+          data['universalApkUrl'] = f'https://raw.githubusercontent.com/{repo}/ota-releases/masarify-v{vname}.apk'
+          data['arm64Sha256'] = os.environ['ARM64_SHA']
+          data['sha256'] = os.environ['UNIV_SHA']
+          data['releaseNotes'] = notes
+          data['mandatory'] = mandatory
+          data['publishedAt'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+          with open('version.json', 'w', encoding='utf-8') as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+              f.write('\n')
+          PY
+
+          git add version.json
+          git commit -m "release: publish OTA manifest for v${VNAME}+${VCODE} [skip ci]"
+          git push origin main
+
+      - name: Cleanup signing credentials
+        if: always()
+        run: |
+          rm -f android/key.properties android/keystores/masarify-release.jks
