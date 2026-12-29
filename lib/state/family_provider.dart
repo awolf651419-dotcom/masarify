@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import 'package:flutter/foundation.dart';
+import 'package:masarify/core/backup/auto_backup_service.dart';
 import 'package:masarify/data/cloud/cloud_backend_service.dart';
 import 'package:masarify/data/models/category_model.dart';
 import 'package:masarify/data/models/expense_model.dart';
@@ -443,8 +444,9 @@ class FamilyProvider extends ChangeNotifier {
     required int categoriesCount,
     required int expensesCount,
     required int incomesCount,
+    bool silent = false,
   }) async {
-    _setBusy(true);
+    if (!silent) _setBusy(true);
     try {
       final snap = await _cloud.uploadBackup(
         label: label,
@@ -453,13 +455,39 @@ class FamilyProvider extends ChangeNotifier {
         expensesCount: expensesCount,
         incomesCount: incomesCount,
       );
-      await loadCloudBackups();
+      if (!silent) {
+        await loadCloudBackups();
+      } else {
+        _cloudBackups = await _cloud.listBackups();
+        notifyListeners();
+      }
       return snap;
     } catch (e) {
-      _errorMessage = '$e';
+      if (!silent) _errorMessage = '$e';
       return null;
     } finally {
-      _setBusy(false);
+      if (!silent) _setBusy(false);
+    }
+  }
+
+  /// Removes old automatic backups beyond [keepCount], leaving manual snapshots intact.
+  Future<void> pruneAutoBackups({
+    int keepCount = AutoBackupCoordinator.maxRetainedAutoBackups,
+  }) async {
+    if (_currentUser == null) return;
+    try {
+      final list = await _cloud.listBackups();
+      final toDelete = AutoBackupCoordinator.snapshotIdsToPrune(
+        list,
+        keepCount: keepCount,
+      );
+      for (final id in toDelete) {
+        await _cloud.deleteBackup(id);
+      }
+      _cloudBackups = toDelete.isEmpty ? list : await _cloud.listBackups();
+      notifyListeners();
+    } catch (_) {
+      // Retention cleanup is best-effort and never blocks the user.
     }
   }
 

@@ -38,6 +38,15 @@ class SettingsProvider extends ChangeNotifier {
   bool get privacyModeEnabled => _settings.privacyModeEnabled;
   Map<String, double> get assetRates =>
       Map<String, double>.unmodifiable(_settings.assetRates);
+  bool get autoCloudBackupEnabled => _settings.autoCloudBackupEnabled;
+  AutoBackupFrequency get autoCloudBackupFrequency =>
+      AutoBackupFrequency.fromKey(_settings.autoCloudBackupFrequency);
+  DateTime? get lastAutoCloudBackupAt => _settings.lastAutoCloudBackupAtMs == null
+      ? null
+      : DateTime.fromMillisecondsSinceEpoch(_settings.lastAutoCloudBackupAtMs!);
+  String get lastAutoCloudBackupHash => _settings.lastAutoCloudBackupHash;
+  bool get bankNotificationCaptureEnabled =>
+      _settings.bankNotificationCaptureEnabled;
 
   Future<void> load() async {
     _settings = await _repository.load();
@@ -214,6 +223,42 @@ class SettingsProvider extends ChangeNotifier {
     await _repository.save(_settings);
   }
 
+  Future<void> setAutoCloudBackup({
+    required bool enabled,
+    AutoBackupFrequency? frequency,
+  }) async {
+    final freqKey = (frequency ?? autoCloudBackupFrequency).key;
+    if (_settings.autoCloudBackupEnabled == enabled &&
+        _settings.autoCloudBackupFrequency == freqKey) {
+      return;
+    }
+    _settings = _settings.copyWith(
+      autoCloudBackupEnabled: enabled,
+      autoCloudBackupFrequency: freqKey,
+    );
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
+  Future<void> recordAutoCloudBackupSuccess(
+    DateTime at,
+    String payloadHash,
+  ) async {
+    _settings = _settings.copyWith(
+      lastAutoCloudBackupAtMs: at.millisecondsSinceEpoch,
+      lastAutoCloudBackupHash: payloadHash,
+    );
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
+  Future<void> setBankNotificationCaptureEnabled(bool enabled) async {
+    if (_settings.bankNotificationCaptureEnabled == enabled) return;
+    _settings = _settings.copyWith(bankNotificationCaptureEnabled: enabled);
+    notifyListeners();
+    await _repository.save(_settings);
+  }
+
   Future<void> applyBackupSettings(Map<String, dynamic> json) async {
     Map<String, double>? restoredRates;
     final rawRates = json['assetRates'];
@@ -241,6 +286,10 @@ class SettingsProvider extends ChangeNotifier {
           (json['dailyBalanceReminderMinute'] as num?)?.toInt(),
       privacyModeEnabled: json['privacyModeEnabled'] as bool?,
       assetRates: restoredRates,
+      autoCloudBackupEnabled: json['autoCloudBackupEnabled'] as bool?,
+      autoCloudBackupFrequency: json['autoCloudBackupFrequency'] as String?,
+      bankNotificationCaptureEnabled:
+          json['bankNotificationCaptureEnabled'] as bool?,
     );
     _settings = next;
     CurrencyFormatter.privacyMode = _settings.privacyModeEnabled;

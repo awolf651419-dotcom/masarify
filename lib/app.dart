@@ -3,6 +3,7 @@ import 'package:cupertino_ui/cupertino_ui.dart'
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:masarify/core/export/export_platform_bridge.dart';
+import 'package:masarify/core/notifications/notification_capture_bridge.dart';
 import 'package:masarify/core/receipts/receipt_platform_bridge.dart';
 import 'package:masarify/core/reminders/reminder_platform_bridge.dart';
 import 'package:masarify/core/security/app_lock_service.dart';
@@ -12,7 +13,9 @@ import 'package:masarify/core/utils/currency_formatter.dart';
 import 'package:masarify/core/widget/home_widget_bridge.dart';
 import 'package:masarify/data/cloud/cloud_backend_service.dart';
 import 'package:masarify/data/repositories/balance_repository.dart';
+import 'package:masarify/data/repositories/captured_notification_repository.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
+import 'package:masarify/data/repositories/debt_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
 import 'package:masarify/data/repositories/family_member_repository.dart';
 import 'package:masarify/data/repositories/income_repository.dart';
@@ -22,9 +25,11 @@ import 'package:masarify/presentation/screens/app_shell.dart';
 import 'package:masarify/presentation/widgets/app_lock_gate.dart';
 import 'package:masarify/state/balance_provider.dart';
 import 'package:masarify/state/categories_provider.dart';
+import 'package:masarify/state/debts_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
 import 'package:masarify/state/family_provider.dart';
 import 'package:masarify/state/incomes_provider.dart';
+import 'package:masarify/state/notification_capture_provider.dart';
 import 'package:masarify/state/recurring_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:masarify/state/update_provider.dart';
@@ -43,6 +48,9 @@ class MasarifyApp extends StatelessWidget {
     this._familyMemberRepository,
     this._balanceRepository,
     this._recurringRepository,
+    this._debtRepository,
+    this._capturedNotificationRepository,
+    this._notificationCaptureBridge,
     this._cloudService,
     this._securityService,
     this._exportBridge,
@@ -60,6 +68,9 @@ class MasarifyApp extends StatelessWidget {
   final FamilyMemberRepository? _familyMemberRepository;
   final BalanceRepository? _balanceRepository;
   final RecurringExpenseRepository? _recurringRepository;
+  final DebtRepository? _debtRepository;
+  final CapturedNotificationRepository? _capturedNotificationRepository;
+  final NotificationCaptureBridge? _notificationCaptureBridge;
   final CloudBackendService? _cloudService;
   final AppLockService? _securityService;
   final ExportPlatformBridge? _exportBridge;
@@ -77,6 +88,11 @@ class MasarifyApp extends StatelessWidget {
     final balanceRepo = _balanceRepository ?? InMemoryBalanceRepository();
     final recurringRepo =
         _recurringRepository ?? InMemoryRecurringExpenseRepository();
+    final debtRepo = _debtRepository ?? InMemoryDebtRepository();
+    final capturedNotifRepo = _capturedNotificationRepository ??
+        InMemoryCapturedNotificationRepository();
+    final notificationCaptureBridge =
+        _notificationCaptureBridge ?? MethodChannelNotificationCaptureBridge();
     final cloud = _cloudService ?? InMemoryCloudBackendService();
     final securityService = _securityService ?? AppLockService();
     final exportBridge = _exportBridge ?? MethodChannelExportBridge();
@@ -92,6 +108,9 @@ class MasarifyApp extends StatelessWidget {
         Provider<ReminderPlatformBridge>.value(value: reminderBridge),
         Provider<ReceiptPlatformBridge>.value(value: receiptBridge),
         Provider<HomeWidgetBridge>.value(value: homeWidgetBridge),
+        Provider<NotificationCaptureBridge>.value(
+          value: notificationCaptureBridge,
+        ),
         ChangeNotifierProvider<SettingsProvider>(
           create: (_) => SettingsProvider(settingsRepository)..load(),
         ),
@@ -104,6 +123,16 @@ class MasarifyApp extends StatelessWidget {
         ChangeNotifierProvider<RecurringProvider>(
           create: (_) =>
               RecurringProvider(recurringRepo, clock: clock)..load(),
+        ),
+        ChangeNotifierProvider<DebtsProvider>(
+          create: (_) => DebtsProvider(debtRepo, clock: clock)..load(),
+        ),
+        ChangeNotifierProvider<NotificationCaptureProvider>(
+          create: (_) => NotificationCaptureProvider(
+            capturedNotifRepo,
+            notificationCaptureBridge,
+            clock: clock,
+          ),
         ),
         ChangeNotifierProvider<UpdateProvider>(
           create: (_) =>

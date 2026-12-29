@@ -1,14 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:masarify/core/export/export_platform_bridge.dart';
 import 'package:masarify/core/reminders/reminder_platform_bridge.dart';
 import 'package:masarify/core/security/app_lock_service.dart';
 import 'package:masarify/core/update/update_models.dart';
 import 'package:masarify/core/utils/arabic_normalizer.dart';
 import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/core/widget/home_widget_bridge.dart';
+import 'package:masarify/data/models/app_settings.dart';
 import 'package:masarify/data/models/period_range.dart';
 import 'package:masarify/presentation/widgets/update_dialog.dart';
 import 'package:masarify/state/balance_provider.dart';
+import 'package:masarify/state/debts_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
 import 'package:masarify/state/family_provider.dart';
 import 'package:masarify/state/incomes_provider.dart';
@@ -18,16 +21,21 @@ import 'package:masarify/state/update_provider.dart';
 import 'package:provider/provider.dart';
 
 /// Settings screen for month start day, week start day, dark mode theme,
-/// currency symbol, recurring expenses, home widget, backup/restore, and app info.
+/// currency symbol, recurring expenses, debts, bank notifications, home widget,
+/// automatic/manual backup/restore, and app info.
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
     super.key,
     required this.onOpenCategories,
     this.onOpenRecurring,
+    this.onOpenDebts,
+    this.onOpenBankNotifications,
   });
 
   final VoidCallback onOpenCategories;
   final VoidCallback? onOpenRecurring;
+  final VoidCallback? onOpenDebts;
+  final VoidCallback? onOpenBankNotifications;
 
   static const List<String> _presetCurrencies = <String>[
     'ج.م',
@@ -195,10 +203,12 @@ class SettingsScreen extends StatelessWidget {
     final incomesProvider = context.read<IncomesProvider>();
     final balanceProvider = context.read<BalanceProvider>();
     final recurringProvider = context.read<RecurringProvider>();
+    final debtsProvider = context.read<DebtsProvider>();
     final settings = context.read<SettingsProvider>().settings;
     final incomes = await incomesProvider.getAllForBackup();
     final balanceData = await balanceProvider.getAllForBackup();
     final recurring = await recurringProvider.getAllForBackup();
+    final debtData = await debtsProvider.getAllForBackup();
     if (!context.mounted) return;
     final json = await expenses.exportBackupJson(
       incomes: incomes,
@@ -206,12 +216,56 @@ class SettingsScreen extends StatelessWidget {
       balanceAccounts: balanceData.accounts,
       balanceSnapshots: balanceData.snapshots,
       recurringExpenses: recurring,
+      debts: debtData.debts,
+      debtPayments: debtData.payments,
     );
     await Clipboard.setData(ClipboardData(text: json));
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('تم نسخ النسخة الاحتياطية (JSON) إلى الحافظة'),
+      ),
+    );
+  }
+
+  Future<void> _shareBackupFile(BuildContext context) async {
+    final expenses = context.read<ExpensesProvider>();
+    final incomesProvider = context.read<IncomesProvider>();
+    final balanceProvider = context.read<BalanceProvider>();
+    final recurringProvider = context.read<RecurringProvider>();
+    final debtsProvider = context.read<DebtsProvider>();
+    final exportBridge = context.read<ExportPlatformBridge>();
+    final settings = context.read<SettingsProvider>().settings;
+    final incomes = await incomesProvider.getAllForBackup();
+    final balanceData = await balanceProvider.getAllForBackup();
+    final recurring = await recurringProvider.getAllForBackup();
+    final debtData = await debtsProvider.getAllForBackup();
+    if (!context.mounted) return;
+    final json = await expenses.exportBackupJson(
+      incomes: incomes,
+      settingsJson: settings.toBackupJson(),
+      balanceAccounts: balanceData.accounts,
+      balanceSnapshots: balanceData.snapshots,
+      recurringExpenses: recurring,
+      debts: debtData.debts,
+      debtPayments: debtData.payments,
+    );
+    final now = DateTime.now();
+    final fileName =
+        'masarify_backup_${now.year}_${now.month.toString().padLeft(2, '0')}_${now.day.toString().padLeft(2, '0')}.json';
+    final ok = await exportBridge.shareTextFile(
+      fileName: fileName,
+      mimeType: 'application/json',
+      content: json,
+    );
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'تم تجهيز ملف النسخة الاحتياطية ($fileName) للمشاركة'
+              : 'تعذر مشاركة ملف النسخة الاحتياطية على هذا الجهاز',
+        ),
       ),
     );
   }
@@ -233,6 +287,7 @@ class SettingsScreen extends StatelessWidget {
     final incomesProvider = context.read<IncomesProvider>();
     final balanceProvider = context.read<BalanceProvider>();
     final recurringProvider = context.read<RecurringProvider>();
+    final debtsProvider = context.read<DebtsProvider>();
     final settingsProvider = context.read<SettingsProvider>();
 
     if (!familyProvider.isSignedIn) {
@@ -243,12 +298,15 @@ class SettingsScreen extends StatelessWidget {
     final incomes = await incomesProvider.getAllForBackup();
     final balanceData = await balanceProvider.getAllForBackup();
     final recurring = await recurringProvider.getAllForBackup();
+    final debtData = await debtsProvider.getAllForBackup();
     final bundle = await expensesProvider.exportBackupBundle(
       incomes: incomes,
       settingsJson: settingsProvider.settings.toBackupJson(),
       balanceAccounts: balanceData.accounts,
       balanceSnapshots: balanceData.snapshots,
       recurringExpenses: recurring,
+      debts: debtData.debts,
+      debtPayments: debtData.payments,
     );
     final label =
         'نسخة ${DatePeriodCalculator.formatShortDate(DateTime.now())}';
@@ -264,7 +322,7 @@ class SettingsScreen extends StatelessWidget {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'تم حفظ النسخة الاحتياطية على جوجل (${bundle.categoriesCount} قسم، ${bundle.expensesCount} مصروف، ${bundle.incomesCount} دخل، ${balanceData.snapshots.length} يوم رصيد)',
+            'تم حفظ النسخة الاحتياطية على جوجل (${bundle.categoriesCount} قسم، ${bundle.expensesCount} مصروف، ${bundle.incomesCount} دخل، ${debtData.debts.length} دين)',
           ),
         ),
       );
@@ -303,6 +361,7 @@ class SettingsScreen extends StatelessWidget {
       final incomesProvider = context.read<IncomesProvider>();
       final balanceProvider = context.read<BalanceProvider>();
       final recurringProvider = context.read<RecurringProvider>();
+      final debtsProvider = context.read<DebtsProvider>();
       final settingsProvider = context.read<SettingsProvider>();
       final result = await context.read<ExpensesProvider>().importBackupJson(
             rawJson,
@@ -310,6 +369,7 @@ class SettingsScreen extends StatelessWidget {
             onRestoreSettings: settingsProvider.applyBackupSettings,
             onRestoreBalance: balanceProvider.restoreAll,
             onRestoreRecurring: recurringProvider.restoreAll,
+            onRestoreDebts: debtsProvider.restoreAll,
           );
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1100,10 +1160,6 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(indent: 68),
                 ListTile(
                   key: const Key('cloud_backup_list_tile'),
-                  shape: const RoundedRectangleBorder(
-                    borderRadius:
-                        BorderRadius.vertical(bottom: Radius.circular(16)),
-                  ),
                   leading: _SettingIcon(
                     icon: Icons.cloud_download_rounded,
                     color: const Color(0xFF2563EB),
@@ -1118,6 +1174,52 @@ class SettingsScreen extends StatelessWidget {
                       ? null
                       : () => _openCloudBackupsSheet(context),
                 ),
+                const Divider(indent: 68),
+                SwitchListTile(
+                  key: const Key('setting_auto_cloud_backup_switch'),
+                  shape: const RoundedRectangleBorder(
+                    borderRadius:
+                        BorderRadius.vertical(bottom: Radius.circular(16)),
+                  ),
+                  secondary: _SettingIcon(
+                    icon: Icons.cloud_sync_rounded,
+                    color: const Color(0xFF0D9488),
+                  ),
+                  title: const Text(
+                    'النسخ الاحتياطي السحابي التلقائي',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    settings.lastAutoCloudBackupAt == null
+                        ? 'يرفع نسخة صامتة تلقائياً عند فتح التطبيق حسب الجدول'
+                        : 'آخر نسخة تلقائية: ${DatePeriodCalculator.formatShortDate(settings.lastAutoCloudBackupAt!)} ${DatePeriodCalculator.formatTime(settings.lastAutoCloudBackupAt!)}',
+                    key: const Key('auto_backup_last_run_text'),
+                  ),
+                  value: settings.autoCloudBackupEnabled,
+                  onChanged: (value) =>
+                      settings.setAutoCloudBackup(enabled: value),
+                ),
+                if (settings.autoCloudBackupEnabled)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: AutoBackupFrequency.values.map((freq) {
+                        final selected =
+                            settings.autoCloudBackupFrequency == freq;
+                        return ChoiceChip(
+                          key: Key('auto_backup_freq_${freq.key}'),
+                          label: Text(freq.labelAr),
+                          selected: selected,
+                          onSelected: (_) => settings.setAutoCloudBackup(
+                            enabled: true,
+                            frequency: freq,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
               ],
             ],
           ),
@@ -1160,6 +1262,36 @@ class SettingsScreen extends StatelessWidget {
               ),
               const Divider(indent: 68),
               ListTile(
+                key: const Key('setting_debts_tile'),
+                leading: _SettingIcon(
+                  icon: Icons.handshake_outlined,
+                  color: const Color(0xFF16A34A),
+                ),
+                title: const Text(
+                  'دفتر الديون والسلف (ليّا / عليّا)',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text('متابعة المبالغ المستحقة والدفعات ومواعيد السداد'),
+                trailing: const Icon(Icons.chevron_left_rounded),
+                onTap: onOpenDebts,
+              ),
+              const Divider(indent: 68),
+              ListTile(
+                key: const Key('setting_bank_notifications_tile'),
+                leading: _SettingIcon(
+                  icon: Icons.notifications_active_outlined,
+                  color: const Color(0xFF0284C7),
+                ),
+                title: const Text(
+                  'قراءة إشعارات البنوك والمحافظ',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text('فودافون كاش، إنستاباي، والبنوك محلياً 100%'),
+                trailing: const Icon(Icons.chevron_left_rounded),
+                onTap: onOpenBankNotifications,
+              ),
+              const Divider(indent: 68),
+              ListTile(
                 leading: _SettingIcon(
                   icon: Icons.copy_all_rounded,
                   color: const Color(0xFF0891B2),
@@ -1170,6 +1302,20 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 subtitle: const Text('نسخ كل البيانات والأقسام إلى الحافظة'),
                 onTap: () => _exportBackup(context),
+              ),
+              const Divider(indent: 68),
+              ListTile(
+                key: const Key('setting_share_backup_file_tile'),
+                leading: _SettingIcon(
+                  icon: Icons.file_upload_outlined,
+                  color: const Color(0xFF0D9488),
+                ),
+                title: const Text(
+                  'مشاركة ملف النسخة الاحتياطية (.json)',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text('حفظ أو إرسال ملف نسخة كاملة شاملة الديون'),
+                onTap: () => _shareBackupFile(context),
               ),
               const Divider(indent: 68),
               ListTile(
@@ -1454,6 +1600,8 @@ class _CloudBackupsSheet extends StatelessWidget {
                                   context.read<BalanceProvider>();
                               final recurringProvider =
                                   context.read<RecurringProvider>();
+                              final debtsProvider =
+                                  context.read<DebtsProvider>();
                               final settingsProvider =
                                   context.read<SettingsProvider>();
                               final result = await context
@@ -1468,6 +1616,7 @@ class _CloudBackupsSheet extends StatelessWidget {
                                         balanceProvider.restoreAll,
                                     onRestoreRecurring:
                                         recurringProvider.restoreAll,
+                                    onRestoreDebts: debtsProvider.restoreAll,
                                   );
                               if (!context.mounted) return;
                               Navigator.of(context).pop();

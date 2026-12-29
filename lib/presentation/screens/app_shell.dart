@@ -1,9 +1,12 @@
+import 'package:masarify/core/backup/auto_backup_service.dart';
 import 'package:masarify/core/update/update_models.dart';
 import 'package:masarify/core/utils/currency_formatter.dart';
 import 'package:masarify/core/widget/home_widget_bridge.dart';
 import 'package:masarify/presentation/screens/add_edit_expense_screen.dart';
+import 'package:masarify/presentation/screens/bank_notifications_screen.dart';
 import 'package:masarify/presentation/screens/categories_screen.dart';
 import 'package:masarify/presentation/screens/daily_balance_screen.dart';
+import 'package:masarify/presentation/screens/debts_screen.dart';
 import 'package:masarify/presentation/screens/family_screen.dart';
 import 'package:masarify/presentation/screens/home_screen.dart';
 import 'package:masarify/presentation/screens/recurring_expenses_screen.dart';
@@ -11,7 +14,13 @@ import 'package:masarify/presentation/screens/reports_screen.dart';
 import 'package:masarify/presentation/screens/settings_screen.dart';
 import 'package:masarify/presentation/widgets/update_dialog.dart';
 import 'package:masarify/state/balance_provider.dart';
+import 'package:masarify/state/categories_provider.dart';
+import 'package:masarify/state/debts_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/family_provider.dart';
+import 'package:masarify/state/incomes_provider.dart';
+import 'package:masarify/state/notification_capture_provider.dart';
+import 'package:masarify/state/recurring_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:masarify/state/update_provider.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,7 +28,8 @@ import 'package:provider/provider.dart';
 
 /// Root navigation shell with 5 Arabic tabs (Expenses, Daily Balance, Reports,
 /// Family, Settings), Privacy Mode toggle, Categories shortcut, Dark Mode toggle,
-/// Home Widget syncing/quick-actions, and Add Expense FAB.
+/// Home Widget syncing/quick-actions, Bank Notification syncing, silent Auto
+/// Cloud Backup, and Add Expense FAB.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -27,13 +37,16 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _currentIndex = 0;
   bool _startupCheckScheduled = false;
+  bool _notificationInitScheduled = false;
+  bool _autoBackupInFlight = false;
   bool _quickActionListenerAttached = false;
   bool _handlingQuickAction = false;
   HomeWidgetBridge? _widgetBridge;
   String? _lastWidgetSignature;
+  bool _lastAutoBackupEligible = false;
 
   static const List<String> _titles = <String>[
     'مصاريفي',
@@ -44,14 +57,43 @@ class _AppShellState extends State<AppShell> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_startupCheckScheduled) {
-      final settings = Provider.of<SettingsProvider>(context);
-      if (settings.isLoaded) {
-        _scheduleStartupUpdateCheck(settings);
-      }
+    final settings = Provider.of<SettingsProvider>(context);
+    final family = Provider.of<FamilyProvider>(context);
+    final categories = Provider.of<CategoriesProvider>(context);
+
+    if (!_startupCheckScheduled && settings.isLoaded) {
+      _scheduleStartupUpdateCheck(settings);
     }
+    if (!_notificationInitScheduled && settings.isLoaded) {
+      _notificationInitScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        context.read<NotificationCaptureProvider>().initialize(
+              captureEnabled: settings.bankNotificationCaptureEnabled,
+              categories: categories.activeCategories,
+            );
+      });
+    } else if (settings.isLoaded) {
+      context
+          .read<NotificationCaptureProvider>()
+          .updateCategories(categories.activeCategories);
+    }
+
+    final autoBackupEligible =
+        settings.isLoaded && settings.autoCloudBackupEnabled && family.isSignedIn;
+    if (autoBackupEligible && !_lastAutoBackupEligible) {
+      _scheduleAutoCloudBackup();
+    }
+    _lastAutoBackupEligible = autoBackupEligible;
+
     if (!_quickActionListenerAttached) {
       _quickActionListenerAttached = true;
       _widgetBridge = context.read<HomeWidgetBridge>();
@@ -67,9 +109,99 @@ class _AppShellState extends State<AppShell> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      final settings = context.read<SettingsProvider>();
+      final categories = context.read<CategoriesProvider>();
+      if (settings.bankNotificationCaptureEnabled) {
+        context.read<NotificationCaptureProvider>().refreshPermissionAndSync(
+              categories.activeCategories,
+            );
+      }
+      _scheduleAutoCloudBackup();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _widgetBridge?.setQuickActionListener(null);
     super.dispose();
+  }
+
+  void _scheduleAutoCloudBackup() {
+    if (_autoBackupInFlight) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _maybeRunAutoCloudBackup();
+    });
+  }
+
+  Future<void> _maybeRunAutoCloudBackup() async {
+    if (_autoBackupInFlight || !mounted) return;
+    final settings = context.read<SettingsProvider>();
+    final family = context.read<FamilyProvider>();
+    if (!settings.isLoaded ||
+        !settings.autoCloudBackupEnabled ||
+        !family.isSignedIn) {
+      return;
+    }
+
+    final now = DateTime.now();
+    final isDue = AutoBackupCoordinator.isDue(
+      enabled: settings.autoCloudBackupEnabled,
+      frequency: settings.autoCloudBackupFrequency,
+      lastBackupAt: settings.lastAutoCloudBackupAt,
+      now: now,
+    );
+    if (!isDue) return;
+
+    _autoBackupInFlight = true;
+    try {
+      final expenses = context.read<ExpensesProvider>();
+      final incomesProvider = context.read<IncomesProvider>();
+      final balanceProvider = context.read<BalanceProvider>();
+      final recurringProvider = context.read<RecurringProvider>();
+      final debtsProvider = context.read<DebtsProvider>();
+
+      final incomes = await incomesProvider.getAllForBackup();
+      final balanceData = await balanceProvider.getAllForBackup();
+      final recurring = await recurringProvider.getAllForBackup();
+      final debtData = await debtsProvider.getAllForBackup();
+      if (!mounted) return;
+
+      final bundle = await expenses.exportBackupBundle(
+        incomes: incomes,
+        settingsJson: settings.settings.toBackupJson(),
+        balanceAccounts: balanceData.accounts,
+        balanceSnapshots: balanceData.snapshots,
+        recurringExpenses: recurring,
+        debts: debtData.debts,
+        debtPayments: debtData.payments,
+      );
+      final hash = AutoBackupCoordinator.computeContentHash(bundle.json);
+      if (hash == settings.lastAutoCloudBackupHash &&
+          settings.lastAutoCloudBackupAt != null) {
+        return;
+      }
+
+      final uploaded = await family.uploadCloudBackup(
+        label: AutoBackupCoordinator.buildAutoBackupLabel(now),
+        payloadJson: bundle.json,
+        categoriesCount: bundle.categoriesCount,
+        expensesCount: bundle.expensesCount,
+        incomesCount: bundle.incomesCount,
+        silent: true,
+      );
+      if (uploaded != null && mounted) {
+        await family.pruneAutoBackups();
+        await settings.recordAutoCloudBackupSuccess(now, hash);
+      }
+    } catch (_) {
+      // Silent best-effort backup; retry on next resume/launch.
+    } finally {
+      _autoBackupInFlight = false;
+    }
   }
 
   Future<void> _handleQuickAction(String action) async {
@@ -143,6 +275,22 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  Future<void> _openDebtsScreen() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const DebtsScreen(),
+      ),
+    );
+  }
+
+  Future<void> _openBankNotificationsScreen() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const BankNotificationsScreen(),
+      ),
+    );
+  }
+
   void _jumpToCategoryExpenses(int categoryId) {
     context.read<ExpensesProvider>().filterByCategory(categoryId);
     setState(() => _currentIndex = 0);
@@ -203,13 +351,19 @@ class _AppShellState extends State<AppShell> {
     );
 
     final pages = <Widget>[
-      HomeScreen(onOpenRecurring: _openRecurringScreen),
+      HomeScreen(
+        onOpenRecurring: _openRecurringScreen,
+        onOpenDebts: _openDebtsScreen,
+        onOpenBankNotifications: _openBankNotificationsScreen,
+      ),
       const DailyBalanceScreen(),
       ReportsScreen(onCategorySelected: _jumpToCategoryExpenses),
       const FamilyScreen(),
       SettingsScreen(
         onOpenCategories: _openCategoriesScreen,
         onOpenRecurring: _openRecurringScreen,
+        onOpenDebts: _openDebtsScreen,
+        onOpenBankNotifications: _openBankNotificationsScreen,
       ),
     ];
 

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:masarify/core/utils/budget_calculator.dart';
 import 'package:masarify/core/utils/currency_formatter.dart';
 import 'package:masarify/core/utils/date_period_calculator.dart';
+import 'package:masarify/data/models/captured_notification_model.dart';
 import 'package:masarify/data/models/expense_filter.dart';
 import 'package:masarify/data/models/expense_model.dart';
 import 'package:masarify/presentation/screens/add_edit_expense_screen.dart';
@@ -10,20 +11,30 @@ import 'package:masarify/presentation/widgets/filter_bottom_sheet.dart';
 import 'package:masarify/presentation/widgets/income_ledger_sheet.dart';
 import 'package:masarify/presentation/widgets/period_header.dart';
 import 'package:masarify/state/categories_provider.dart';
+import 'package:masarify/state/debts_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
 import 'package:masarify/state/family_provider.dart';
 import 'package:masarify/state/incomes_provider.dart';
+import 'package:masarify/state/notification_capture_provider.dart';
 import 'package:masarify/state/recurring_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:provider/provider.dart';
 
 /// Main expenses dashboard showing period switcher, hero summary card,
+/// quick feature shortcuts, bank notifications review queue, overdue debts,
 /// Arabic search & filter controls, recurring dues, category budget alerts,
 /// active filter chips, and grouped list.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, this.onOpenRecurring});
+  const HomeScreen({
+    super.key,
+    this.onOpenRecurring,
+    this.onOpenDebts,
+    this.onOpenBankNotifications,
+  });
 
   final VoidCallback? onOpenRecurring;
+  final VoidCallback? onOpenDebts;
+  final VoidCallback? onOpenBankNotifications;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -113,6 +124,25 @@ class _HomeScreenState extends State<HomeScreen> {
       );
   }
 
+  Future<void> _approveCapturedQuick(CapturedNotificationModel item) async {
+    final capture = context.read<NotificationCaptureProvider>();
+    if (item.kind == CapturedTransactionKind.income) {
+      await capture.approveAsIncome(item, context.read<IncomesProvider>());
+    } else {
+      await capture.approveAsExpense(item, context.read<ExpensesProvider>());
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          item.kind == CapturedTransactionKind.income
+              ? 'تم تسجيل الدخل من الإشعار'
+              : 'تم تسجيل المصروف من الإشعار',
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final expensesProvider = context.watch<ExpensesProvider>();
@@ -120,6 +150,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final familyProvider = context.watch<FamilyProvider>();
     final categoriesProvider = context.watch<CategoriesProvider>();
     final recurringProvider = context.watch<RecurringProvider>();
+    final debtsProvider = context.watch<DebtsProvider>();
+    final captureProvider = context.watch<NotificationCaptureProvider>();
     final settings = context.watch<SettingsProvider>();
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -140,6 +172,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     final manualDue = recurringProvider.pendingManualDueItems;
+    final pendingNotifs = captureProvider.pendingItems;
+    final overdueDebtsCount = debtsProvider.overdueCount;
+    final activeDebtsCount = debtsProvider.activeDebts.length;
     final budgetAlerts = BudgetCalculator.evaluateCategoryBudgets(
       categoriesProvider.activeCategories,
       expensesProvider.spentByCategoryId,
@@ -165,6 +200,11 @@ class _HomeScreenState extends State<HomeScreen> {
         await expensesProvider.loadExpenses();
         await incomesProvider.load();
         await recurringProvider.load();
+        await debtsProvider.load();
+        await captureProvider.refreshPermissionAndSync(
+          categoriesProvider.activeCategories,
+          syncQueue: settings.bankNotificationCaptureEnabled,
+        );
       },
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -188,6 +228,180 @@ class _HomeScreenState extends State<HomeScreen> {
                     budget: budget,
                     onManageIncome: () => IncomeLedgerSheet.show(context),
                   ),
+                  const SizedBox(height: 10),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: <Widget>[
+                        ActionChip(
+                          key: const Key('home_quick_debts'),
+                          avatar: Icon(
+                            Icons.handshake_outlined,
+                            size: 17,
+                            color: overdueDebtsCount > 0
+                                ? colors.error
+                                : colors.primary,
+                          ),
+                          label: Text(
+                            activeDebtsCount > 0
+                                ? 'دفتر الديون ($activeDebtsCount)'
+                                : 'دفتر الديون',
+                          ),
+                          onPressed: widget.onOpenDebts,
+                        ),
+                        const SizedBox(width: 8),
+                        ActionChip(
+                          key: const Key('home_quick_bank_notifs'),
+                          avatar: Icon(
+                            Icons.notifications_active_outlined,
+                            size: 17,
+                            color: pendingNotifs.isNotEmpty
+                                ? const Color(0xFFD97706)
+                                : colors.primary,
+                          ),
+                          label: Text(
+                            pendingNotifs.isNotEmpty
+                                ? 'إشعارات البنوك (${pendingNotifs.length})'
+                                : 'إشعارات البنوك',
+                          ),
+                          onPressed: widget.onOpenBankNotifications,
+                        ),
+                        const SizedBox(width: 8),
+                        ActionChip(
+                          key: const Key('home_quick_recurring'),
+                          avatar: Icon(
+                            Icons.repeat_rounded,
+                            size: 17,
+                            color: manualDue.isNotEmpty
+                                ? const Color(0xFFD97706)
+                                : colors.primary,
+                          ),
+                          label: Text(
+                            manualDue.isNotEmpty
+                                ? 'المتكررة (${manualDue.length})'
+                                : 'المتكررة',
+                          ),
+                          onPressed: widget.onOpenRecurring,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (pendingNotifs.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Card(
+                      key: const Key('captured_notifications_card'),
+                      color: colors.primary.withValues(alpha: 0.08),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Row(
+                              children: <Widget>[
+                                Icon(
+                                  Icons.mark_email_unread_rounded,
+                                  color: colors.primary,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'إشعارات بنكية ومحافظ مقترحة (${pendingNotifs.length})',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: widget.onOpenBankNotifications,
+                                  child: const Text('عرض الكل'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            ...pendingNotifs.take(3).map((item) {
+                              final isIncome =
+                                  item.kind == CapturedTransactionKind.income;
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Text(
+                                            item.suggestedTitle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${item.sourceLabel} · ${isIncome ? "دخل" : "مصروف"} · ${CurrencyFormatter.format(item.amount, symbol: settings.currencySymbol)}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              color: colors.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    TextButton(
+                                      key: Key(
+                                        'home_dismiss_notif_${item.id}',
+                                      ),
+                                      onPressed: item.id == null
+                                          ? null
+                                          : () => captureProvider
+                                              .dismissItem(item.id!),
+                                      child: const Text('تجاهل'),
+                                    ),
+                                    FilledButton.tonal(
+                                      key: Key(
+                                        'home_approve_notif_${item.id}',
+                                      ),
+                                      onPressed: () =>
+                                          _approveCapturedQuick(item),
+                                      child: const Text('تسجيل'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (overdueDebtsCount > 0) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Card(
+                      key: const Key('home_overdue_debts_card'),
+                      color: colors.error.withValues(alpha: 0.10),
+                      child: ListTile(
+                        leading: Icon(
+                          Icons.alarm_rounded,
+                          color: colors.error,
+                        ),
+                        title: Text(
+                          overdueDebtsCount == 1
+                              ? 'يوجد دين واحد متأخر عن موعد سداده'
+                              : 'يوجد $overdueDebtsCount ديون متأخرة عن موعد سدادها',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.error,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        trailing: const Icon(Icons.chevron_left_rounded),
+                        onTap: widget.onOpenDebts,
+                      ),
+                    ),
+                  ],
                   if (manualDue.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 10),
                     Card(

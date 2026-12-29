@@ -1,9 +1,12 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:masarify/app.dart';
+import 'package:masarify/core/notifications/notification_capture_bridge.dart';
 import 'package:masarify/data/cloud/cloud_backend_service.dart';
 import 'package:masarify/data/database/app_database.dart';
 import 'package:masarify/data/repositories/balance_repository.dart';
+import 'package:masarify/data/repositories/captured_notification_repository.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
+import 'package:masarify/data/repositories/debt_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
 import 'package:masarify/data/repositories/family_member_repository.dart';
 import 'package:masarify/data/repositories/income_repository.dart';
@@ -31,6 +34,10 @@ Future<void> main() async {
   final familyMemberRepository = SqliteFamilyMemberRepository(appDatabase);
   final balanceRepository = SqliteBalanceRepository(appDatabase);
   final recurringRepository = SqliteRecurringExpenseRepository(appDatabase);
+  final debtRepository = SqliteDebtRepository(appDatabase);
+  final capturedNotificationRepository =
+      SqliteCapturedNotificationRepository(appDatabase);
+  final notificationCaptureBridge = MethodChannelNotificationCaptureBridge();
   final cloudService = FirebaseCloudBackendService();
 
   runApp(
@@ -42,6 +49,9 @@ Future<void> main() async {
       familyMemberRepository: familyMemberRepository,
       balanceRepository: balanceRepository,
       recurringRepository: recurringRepository,
+      debtRepository: debtRepository,
+      capturedNotificationRepository: capturedNotificationRepository,
+      notificationCaptureBridge: notificationCaptureBridge,
       cloudService: cloudService,
     ),
   );

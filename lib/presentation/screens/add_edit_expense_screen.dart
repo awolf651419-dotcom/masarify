@@ -25,12 +25,18 @@ class AddEditExpenseScreen extends StatefulWidget {
     this.existing,
     this.initialAmount,
     this.initialTitle,
+    this.initialCategoryId,
+    this.initialNote,
+    this.initialDate,
     this.startWithCalculator = false,
   });
 
   final ExpenseModel? existing;
   final double? initialAmount;
   final String? initialTitle;
+  final int? initialCategoryId;
+  final String? initialNote;
+  final DateTime? initialDate;
   final bool startWithCalculator;
 
   @override
@@ -85,8 +91,19 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
       if (initialTitle != null && initialTitle.isNotEmpty) {
         _titleController.text = initialTitle;
       }
+      final initialNote = widget.initialNote;
+      if (initialNote != null && initialNote.isNotEmpty) {
+        _noteController.text = initialNote;
+      }
+      if (widget.initialDate != null) {
+        _selectedDate = widget.initialDate!;
+      }
       final categories = context.read<CategoriesProvider>().activeCategories;
-      if (categories.isNotEmpty) {
+      final requestedCatId = widget.initialCategoryId;
+      if (requestedCatId != null &&
+          categories.any((c) => c.id == requestedCatId)) {
+        _selectedCategoryId = requestedCatId;
+      } else if (categories.isNotEmpty) {
         _selectedCategoryId = categories.first.id;
       }
     }

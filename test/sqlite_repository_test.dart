@@ -1,14 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:masarify/data/database/app_database.dart';
 import 'package:masarify/data/models/balance_models.dart';
+import 'package:masarify/data/models/captured_notification_model.dart';
 import 'package:masarify/data/models/category_model.dart';
+import 'package:masarify/data/models/debt_model.dart';
 import 'package:masarify/data/models/expense_filter.dart';
 import 'package:masarify/data/models/expense_model.dart';
 import 'package:masarify/data/models/family_models.dart';
 import 'package:masarify/data/models/income_model.dart';
 import 'package:masarify/data/models/recurring_expense_model.dart';
 import 'package:masarify/data/repositories/balance_repository.dart';
+import 'package:masarify/data/repositories/captured_notification_repository.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
+import 'package:masarify/data/repositories/debt_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
 import 'package:masarify/data/repositories/family_member_repository.dart';
 import 'package:masarify/data/repositories/income_repository.dart';
@@ -628,6 +632,161 @@ void main() {
     expect((await recurringRepo.getAll()).first.amount, 400);
     await recurringRepo.delete(reassignedRules.first.id!);
     expect(await recurringRepo.getAll(), isEmpty);
+  });
+
+  test('v5->v6 migration creates debts, debt_payments, and captured_notifications tables', () async {
+    final v5Path =
+        '${await databaseFactoryFfi.getDatabasesPath()}/masarify_v5_upgrade_${DateTime.now().microsecondsSinceEpoch}.db';
+    final rawV5 = await databaseFactoryFfi.openDatabase(
+      v5Path,
+      options: OpenDatabaseOptions(
+        version: 5,
+        onCreate: (db, version) async {
+          await db.execute('''
+            CREATE TABLE categories (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL,
+              icon_key TEXT NOT NULL,
+              color_value INTEGER NOT NULL,
+              is_default INTEGER NOT NULL DEFAULT 0,
+              is_archived INTEGER NOT NULL DEFAULT 0,
+              sort_order INTEGER NOT NULL DEFAULT 0,
+              monthly_budget REAL NOT NULL DEFAULT 0
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE expenses (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              amount REAL NOT NULL,
+              category_id INTEGER NOT NULL REFERENCES categories(id),
+              title TEXT NOT NULL DEFAULT '',
+              note TEXT,
+              calculation_expression TEXT,
+              date INTEGER NOT NULL,
+              created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL,
+              member_uid TEXT,
+              member_name TEXT,
+              member_role TEXT,
+              family_id TEXT,
+              remote_id TEXT,
+              receipt_image_path TEXT
+            )
+          ''');
+        },
+      ),
+    );
+    await rawV5.close();
+
+    final upgraded = AppDatabase(factory: databaseFactoryFfi, pathOverride: v5Path);
+    addTearDown(() async {
+      await upgraded.close();
+      await databaseFactoryFfi.deleteDatabase(v5Path);
+    });
+
+    final debtRepo = SqliteDebtRepository(upgraded);
+    final notifRepo = SqliteCapturedNotificationRepository(upgraded);
+    final now = DateTime(2026, 12, 28, 12, 0);
+
+    // 1. Debt CRUD + transactional partial payment + settle + delete payment recompute
+    final debt = await debtRepo.insertDebt(
+      DebtModel(
+        personName: 'أحمد سعيد',
+        direction: DebtDirection.owedToMe,
+        principalAmount: 1000,
+        reason: 'سلفة',
+        createdDate: now,
+        dueDate: now.add(const Duration(days: 5)),
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    expect(debt.id, isNotNull);
+
+    final p1 = await debtRepo.insertPayment(
+      DebtPaymentModel(
+        debtId: debt.id!,
+        amount: 400,
+        date: now,
+        note: 'دفعة أولى',
+        createdAt: now,
+      ),
+    );
+    var loaded = (await debtRepo.getAllDebts()).first;
+    expect(loaded.paidAmount, 400);
+    expect(loaded.remainingAmount, 600);
+    expect(loaded.isSettled, isFalse);
+
+    final p2 = await debtRepo.insertPayment(
+      DebtPaymentModel(
+        debtId: debt.id!,
+        amount: 600,
+        date: now,
+        note: 'دفعة أخيرة',
+        createdAt: now,
+      ),
+    );
+    loaded = (await debtRepo.getAllDebts()).first;
+    expect(loaded.paidAmount, 1000);
+    expect(loaded.isSettled, isTrue);
+
+    await debtRepo.deletePayment(p2.id!);
+    loaded = (await debtRepo.getAllDebts()).first;
+    expect(loaded.paidAmount, 400);
+    expect(loaded.isSettled, isFalse);
+
+    // Backup & restore round-trip
+    final backup = await debtRepo.getAllForBackup();
+    expect(backup.debts.length, 1);
+    expect(backup.payments.length, 1);
+    await debtRepo.deleteDebt(debt.id!);
+    expect(await debtRepo.getAllDebts(), isEmpty);
+    expect(await debtRepo.getPaymentsForDebt(debt.id!), isEmpty); // cascade delete
+    await debtRepo.restoreAll(backup.debts, backup.payments);
+    expect((await debtRepo.getAllDebts()).single.paidAmount, 400);
+    expect((await debtRepo.getAllPayments()).single.id, p1.id);
+
+    // 2. Captured notifications dedup & status lifecycle
+    final n1 = await notifRepo.insertIfAbsent(
+      CapturedNotificationModel(
+        fingerprint: 'fp_unique_123',
+        sourceLabel: 'فودافون كاش',
+        rawBody: 'تم تحويل 200 جنيه',
+        kind: CapturedTransactionKind.expense,
+        amount: 200,
+        suggestedTitle: 'تحويل فودافون كاش',
+        receivedAt: now,
+        createdAt: now,
+      ),
+    );
+    expect(n1, isNotNull);
+    expect(await notifRepo.existsByFingerprint('fp_unique_123'), isTrue);
+
+    final duplicate = await notifRepo.insertIfAbsent(
+      CapturedNotificationModel(
+        fingerprint: 'fp_unique_123',
+        sourceLabel: 'فودافون كاش',
+        rawBody: 'تم تحويل 200 جنيه',
+        kind: CapturedTransactionKind.expense,
+        amount: 200,
+        suggestedTitle: 'تحويل فودافون كاش',
+        receivedAt: now,
+        createdAt: now,
+      ),
+    );
+    expect(duplicate, isNull);
+
+    await notifRepo.updateStatus(
+      n1!.id!,
+      CapturedNotificationStatus.approved,
+      linkedExpenseId: 99,
+    );
+    final savedNotif = (await notifRepo.getAll()).single;
+    expect(savedNotif.status, CapturedNotificationStatus.approved);
+    expect(savedNotif.linkedExpenseId, 99);
+
+    await notifRepo.clearProcessedHistory();
+    expect(await notifRepo.getAll(), isEmpty);
   });
 }
 

@@ -41,6 +41,7 @@ class MainActivity : FlutterActivity() {
         private const val REMINDERS_CHANNEL = "com.masarify.app/reminders"
         private const val WIDGET_CHANNEL = "com.masarify.app/widget"
         private const val RECEIPTS_CHANNEL = "com.masarify.app/receipts"
+        private const val NOTIFICATIONS_CHANNEL = "com.masarify.app/notifications"
         private const val NOTIFICATION_PERMISSION_REQUEST = 4201
         private const val CAPTURE_RECEIPT_REQUEST = 4301
         private const val PICK_RECEIPT_REQUEST = 4302
@@ -50,6 +51,7 @@ class MainActivity : FlutterActivity() {
 
     private var printWebView: WebView? = null
     private var widgetChannel: MethodChannel? = null
+    private var notificationsChannel: MethodChannel? = null
     private var pendingQuickAction: String? = null
     private var pendingReceiptResult: MethodChannel.Result? = null
     private var pendingCaptureFile: File? = null
@@ -549,6 +551,49 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        notificationsChannel = MethodChannel(messenger, NOTIFICATIONS_CHANNEL).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isListenerPermissionGranted" -> {
+                        result.success(BankNotificationListenerService.isListenerGranted(this))
+                    }
+
+                    "openListenerSettings" -> {
+                        try {
+                            val settingsIntent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(settingsIntent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("SETTINGS_ERROR", e.localizedMessage, null)
+                        }
+                    }
+
+                    "setCaptureEnabled" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        BankNotificationListenerService.setCaptureEnabled(this, enabled)
+                        result.success(true)
+                    }
+
+                    "drainPendingNotifications" -> {
+                        try {
+                            result.success(BankNotificationListenerService.drainPendingQueue(this))
+                        } catch (e: Exception) {
+                            result.error("DRAIN_ERROR", e.localizedMessage, null)
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+        }
+        BankNotificationListenerService.liveCallback = {
+            runOnUiThread {
+                notificationsChannel?.invokeMethod("onNewNotification", null)
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -652,6 +697,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         widgetChannel = null
+        notificationsChannel = null
+        BankNotificationListenerService.liveCallback = null
         pendingReceiptResult = null
         printWebView?.destroy()
         printWebView = null

@@ -33,6 +33,16 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
   static const String _balanceReminderMinuteKey = 'masarify_bal_reminder_minute';
   static const String _privacyModeKey = 'masarify_privacy_mode';
   static const String _assetRatesKey = 'masarify_asset_rates';
+  static const String _autoCloudBackupEnabledKey =
+      'masarify_auto_cloud_backup_enabled';
+  static const String _autoCloudBackupFreqKey =
+      'masarify_auto_cloud_backup_freq';
+  static const String _lastAutoCloudBackupMsKey =
+      'masarify_last_auto_cloud_backup_ms';
+  static const String _lastAutoCloudBackupHashKey =
+      'masarify_last_auto_cloud_backup_hash';
+  static const String _bankNotifCaptureEnabledKey =
+      'masarify_bank_notif_capture_enabled';
 
   @override
   Future<AppSettings> load() async {
@@ -63,6 +73,15 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     final reminderMinute =
         (prefs.getInt(_balanceReminderMinuteKey) ?? 0).clamp(0, 59);
     final privacyMode = prefs.getBool(_privacyModeKey) ?? false;
+    final autoCloudBackupEnabled =
+        prefs.getBool(_autoCloudBackupEnabledKey) ?? false;
+    final autoCloudBackupFreq =
+        prefs.getString(_autoCloudBackupFreqKey) ?? 'daily';
+    final lastAutoCloudBackupMs = prefs.getInt(_lastAutoCloudBackupMsKey);
+    final lastAutoCloudBackupHash =
+        prefs.getString(_lastAutoCloudBackupHashKey) ?? '';
+    final bankNotifCaptureEnabled =
+        prefs.getBool(_bankNotifCaptureEnabledKey) ?? false;
     final rawRates = prefs.getString(_assetRatesKey);
     final assetRates = <String, double>{};
     if (rawRates != null && rawRates.isNotEmpty) {
@@ -101,6 +120,11 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
       dailyBalanceReminderMinute: reminderMinute,
       privacyModeEnabled: privacyMode,
       assetRates: assetRates,
+      autoCloudBackupEnabled: autoCloudBackupEnabled,
+      autoCloudBackupFrequency: autoCloudBackupFreq,
+      lastAutoCloudBackupAtMs: lastAutoCloudBackupMs,
+      lastAutoCloudBackupHash: lastAutoCloudBackupHash,
+      bankNotificationCaptureEnabled: bankNotifCaptureEnabled,
     );
   }
 
@@ -139,6 +163,30 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     );
     await prefs.setBool(_privacyModeKey, settings.privacyModeEnabled);
     await prefs.setString(_assetRatesKey, jsonEncode(settings.assetRates));
+    await prefs.setBool(
+      _autoCloudBackupEnabledKey,
+      settings.autoCloudBackupEnabled,
+    );
+    await prefs.setString(
+      _autoCloudBackupFreqKey,
+      settings.autoCloudBackupFrequency,
+    );
+    if (settings.lastAutoCloudBackupAtMs != null) {
+      await prefs.setInt(
+        _lastAutoCloudBackupMsKey,
+        settings.lastAutoCloudBackupAtMs!,
+      );
+    } else {
+      await prefs.remove(_lastAutoCloudBackupMsKey);
+    }
+    await prefs.setString(
+      _lastAutoCloudBackupHashKey,
+      settings.lastAutoCloudBackupHash,
+    );
+    await prefs.setBool(
+      _bankNotifCaptureEnabledKey,
+      settings.bankNotificationCaptureEnabled,
+    );
   }
 }
 

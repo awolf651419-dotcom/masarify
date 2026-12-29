@@ -2,6 +2,26 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:masarify/core/update/update_models.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// Schedule interval for automatic Google Cloud backups.
+enum AutoBackupFrequency {
+  daily('daily', 'يومياً', Duration(hours: 24)),
+  every3Days('every_3_days', 'كل 3 أيام', Duration(days: 3)),
+  weekly('weekly', 'أسبوعياً', Duration(days: 7));
+
+  const AutoBackupFrequency(this.key, this.labelAr, this.interval);
+
+  final String key;
+  final String labelAr;
+  final Duration interval;
+
+  static AutoBackupFrequency fromKey(String? key) {
+    return AutoBackupFrequency.values.firstWhere(
+      (f) => f.key == key,
+      orElse: () => AutoBackupFrequency.daily,
+    );
+  }
+}
+
 /// User preferences persisted in SharedPreferences.
 class AppSettings {
   const AppSettings({
@@ -25,6 +45,11 @@ class AppSettings {
     this.dailyBalanceReminderMinute = 0,
     this.privacyModeEnabled = false,
     this.assetRates = const <String, double>{},
+    this.autoCloudBackupEnabled = false,
+    this.autoCloudBackupFrequency = 'daily',
+    this.lastAutoCloudBackupAtMs,
+    this.lastAutoCloudBackupHash = '',
+    this.bankNotificationCaptureEnabled = false,
   });
 
   final ThemeMode themeMode;
@@ -86,6 +111,21 @@ class AppSettings {
   /// User-configured conversion rates for foreign currencies and gold karats.
   final Map<String, double> assetRates;
 
+  /// Whether automatic silent Google Cloud backups are enabled when signed in.
+  final bool autoCloudBackupEnabled;
+
+  /// Frequency key (`'daily'`, `'every_3_days'`, `'weekly'`).
+  final String autoCloudBackupFrequency;
+
+  /// Timestamp (ms since epoch) of the last successful automatic cloud backup on this device.
+  final int? lastAutoCloudBackupAtMs;
+
+  /// Content hash (SHA-256 excluding `exportedAt`) of the last auto-backed-up payload.
+  final String lastAutoCloudBackupHash;
+
+  /// Whether local bank/wallet notification capture is enabled on this device.
+  final bool bankNotificationCaptureEnabled;
+
   bool get hasAppLockPin =>
       appLockPinHash.isNotEmpty && appLockPinSalt.isNotEmpty;
 
@@ -110,6 +150,12 @@ class AppSettings {
     int? dailyBalanceReminderMinute,
     bool? privacyModeEnabled,
     Map<String, double>? assetRates,
+    bool? autoCloudBackupEnabled,
+    String? autoCloudBackupFrequency,
+    int? lastAutoCloudBackupAtMs,
+    bool clearLastAutoCloudBackupAtMs = false,
+    String? lastAutoCloudBackupHash,
+    bool? bankNotificationCaptureEnabled,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -139,10 +185,22 @@ class AppSettings {
               .clamp(0, 59),
       privacyModeEnabled: privacyModeEnabled ?? this.privacyModeEnabled,
       assetRates: assetRates ?? this.assetRates,
+      autoCloudBackupEnabled:
+          autoCloudBackupEnabled ?? this.autoCloudBackupEnabled,
+      autoCloudBackupFrequency:
+          autoCloudBackupFrequency ?? this.autoCloudBackupFrequency,
+      lastAutoCloudBackupAtMs: clearLastAutoCloudBackupAtMs
+          ? null
+          : (lastAutoCloudBackupAtMs ?? this.lastAutoCloudBackupAtMs),
+      lastAutoCloudBackupHash:
+          lastAutoCloudBackupHash ?? this.lastAutoCloudBackupHash,
+      bankNotificationCaptureEnabled:
+          bankNotificationCaptureEnabled ?? this.bankNotificationCaptureEnabled,
     );
   }
 
-  /// Serializes non-sensitive settings for backup (PIN hash/salt intentionally excluded).
+  /// Serializes non-sensitive settings for backup (PIN hash/salt and device-local
+  /// backup tracking metadata are intentionally excluded).
   Map<String, dynamic> toBackupJson() => <String, dynamic>{
         'monthStartDay': monthStartDay,
         'weekStartDay': weekStartDay,
@@ -155,6 +213,9 @@ class AppSettings {
         'dailyBalanceReminderMinute': dailyBalanceReminderMinute,
         'privacyModeEnabled': privacyModeEnabled,
         'assetRates': assetRates,
+        'autoCloudBackupEnabled': autoCloudBackupEnabled,
+        'autoCloudBackupFrequency': autoCloudBackupFrequency,
+        'bankNotificationCaptureEnabled': bankNotificationCaptureEnabled,
       };
 
   @override
@@ -180,7 +241,12 @@ class AppSettings {
         other.dailyBalanceReminderHour == dailyBalanceReminderHour &&
         other.dailyBalanceReminderMinute == dailyBalanceReminderMinute &&
         other.privacyModeEnabled == privacyModeEnabled &&
-        mapEquals(other.assetRates, assetRates);
+        mapEquals(other.assetRates, assetRates) &&
+        other.autoCloudBackupEnabled == autoCloudBackupEnabled &&
+        other.autoCloudBackupFrequency == autoCloudBackupFrequency &&
+        other.lastAutoCloudBackupAtMs == lastAutoCloudBackupAtMs &&
+        other.lastAutoCloudBackupHash == lastAutoCloudBackupHash &&
+        other.bankNotificationCaptureEnabled == bankNotificationCaptureEnabled;
   }
 
   @override
@@ -205,5 +271,10 @@ class AppSettings {
         dailyBalanceReminderMinute,
         privacyModeEnabled,
         ...assetRates.entries.map((e) => Object.hash(e.key, e.value)),
+        autoCloudBackupEnabled,
+        autoCloudBackupFrequency,
+        lastAutoCloudBackupAtMs,
+        lastAutoCloudBackupHash,
+        bankNotificationCaptureEnabled,
       ]);
 }

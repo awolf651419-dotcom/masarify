@@ -8,6 +8,7 @@ import 'package:sqflite/sqflite.dart';
 /// Schema v2 adds `incomes`, `family_members`, and optional family/sync columns
 /// on `expenses`. Schema v3 adds `balance_accounts`, `daily_balance_snapshots`,
 /// and `daily_balance_entries` with 11 default daily balance accounts.
+/// Schema v6 adds `debts`, `debt_payments`, and `captured_notifications`.
 class AppDatabase {
   AppDatabase({
     this._factory,
@@ -15,7 +16,7 @@ class AppDatabase {
   });
 
   static const String databaseName = 'masarify.db';
-  static const int schemaVersion = 5;
+  static const int schemaVersion = 6;
 
   static const String categoriesTable = 'categories';
   static const String expensesTable = 'expenses';
@@ -25,6 +26,9 @@ class AppDatabase {
   static const String dailyBalanceSnapshotsTable = 'daily_balance_snapshots';
   static const String dailyBalanceEntriesTable = 'daily_balance_entries';
   static const String recurringExpensesTable = 'recurring_expenses';
+  static const String debtsTable = 'debts';
+  static const String debtPaymentsTable = 'debt_payments';
+  static const String capturedNotificationsTable = 'captured_notifications';
 
   final DatabaseFactory? _factory;
   final String? _pathOverride;
@@ -98,6 +102,8 @@ class AppDatabase {
     await _createIncomesAndFamilyTables(db);
     await _createBalanceTables(db);
     await _createRecurringTable(db);
+    await _createDebtsTables(db);
+    await _createCapturedNotificationsTable(db);
 
     final batch = db.batch();
     for (var i = 0; i < CategoryPresets.defaultCategories.length; i++) {
@@ -220,6 +226,10 @@ class AppDatabase {
       );
       await _createRecurringTable(db);
     }
+    if (oldVersion < 6) {
+      await _createDebtsTables(db);
+      await _createCapturedNotificationsTable(db);
+    }
   }
 
   Future<void> _createIncomesAndFamilyTables(Database db) async {
@@ -332,6 +342,73 @@ class AppDatabase {
     ''');
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_recurring_next_due ON $recurringExpensesTable(next_due_date)',
+    );
+  }
+
+  Future<void> _createDebtsTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $debtsTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        person_name TEXT NOT NULL,
+        phone TEXT,
+        direction_key TEXT NOT NULL,
+        principal_amount REAL NOT NULL,
+        paid_amount REAL NOT NULL DEFAULT 0,
+        reason TEXT NOT NULL DEFAULT '',
+        note TEXT,
+        created_date INTEGER NOT NULL,
+        due_date INTEGER,
+        is_settled INTEGER NOT NULL DEFAULT 0,
+        settled_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_debts_status ON $debtsTable(is_settled, direction_key)',
+    );
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $debtPaymentsTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        debt_id INTEGER NOT NULL REFERENCES $debtsTable(id) ON DELETE CASCADE,
+        amount REAL NOT NULL,
+        date INTEGER NOT NULL,
+        note TEXT,
+        linked_expense_id INTEGER,
+        linked_income_id INTEGER,
+        created_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_debt_payments_debt ON $debtPaymentsTable(debt_id)',
+    );
+  }
+
+  Future<void> _createCapturedNotificationsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $capturedNotificationsTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        fingerprint TEXT NOT NULL UNIQUE,
+        package_name TEXT NOT NULL DEFAULT '',
+        source_label TEXT NOT NULL DEFAULT '',
+        raw_title TEXT NOT NULL DEFAULT '',
+        raw_body TEXT NOT NULL DEFAULT '',
+        kind_key TEXT NOT NULL,
+        amount REAL NOT NULL,
+        remaining_balance REAL,
+        merchant_name TEXT NOT NULL DEFAULT '',
+        suggested_title TEXT NOT NULL DEFAULT '',
+        suggested_category_id INTEGER,
+        received_at INTEGER NOT NULL,
+        status_key TEXT NOT NULL DEFAULT 'pending',
+        linked_expense_id INTEGER,
+        linked_income_id INTEGER,
+        created_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_captured_notifications_status ON $capturedNotificationsTable(status_key, received_at DESC)',
     );
   }
 

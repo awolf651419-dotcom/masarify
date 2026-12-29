@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/data/models/balance_models.dart';
 import 'package:masarify/data/models/category_model.dart';
+import 'package:masarify/data/models/debt_model.dart';
 import 'package:masarify/data/models/expense_filter.dart';
 import 'package:masarify/data/models/expense_model.dart';
 import 'package:masarify/data/models/income_model.dart';
@@ -64,6 +65,7 @@ class ExpensesProvider extends ChangeNotifier {
   late DatePeriodRange _currentRange;
   ExpenseFilter _filter = const ExpenseFilter();
   List<ExpenseModel> _expenses = <ExpenseModel>[];
+  List<ExpenseModel> _previousPeriodExpenses = <ExpenseModel>[];
   Map<int, CategoryModel> _categoriesById = <int, CategoryModel>{};
   int _monthStartDay;
   int _weekStartDay;
@@ -77,8 +79,16 @@ class ExpensesProvider extends ChangeNotifier {
 
   PeriodType get periodType => _periodType;
   DatePeriodRange get currentRange => _currentRange;
+  DatePeriodRange get previousPeriodRange =>
+      DatePeriodCalculator.previousPeriod(
+        _currentRange,
+        monthStartDay: _monthStartDay,
+        weekStartDay: _weekStartDay,
+      );
   ExpenseFilter get filter => _filter;
   List<ExpenseModel> get expenses => List.unmodifiable(_expenses);
+  List<ExpenseModel> get previousPeriodExpenses =>
+      List.unmodifiable(_previousPeriodExpenses);
   bool get isLoading => _isLoading;
   int get monthStartDay => _monthStartDay;
   int get weekStartDay => _weekStartDay;
@@ -361,6 +371,16 @@ class ExpensesProvider extends ChangeNotifier {
         filter: _filter,
         categoriesById: _categoriesById,
       );
+      if (!_filter.hasCustomDateRange) {
+        final prevRange = previousPeriodRange;
+        _previousPeriodExpenses = await _repository.getExpenses(
+          start: prevRange.start,
+          end: prevRange.end,
+          categoriesById: _categoriesById,
+        );
+      } else {
+        _previousPeriodExpenses = <ExpenseModel>[];
+      }
     } finally {
       _isLoading = false;
       notifyListeners();
@@ -515,8 +535,8 @@ class ExpensesProvider extends ChangeNotifier {
     return rows.fold<double>(0.0, (sum, e) => sum + e.amount);
   }
 
-  /// Builds a full backup v4 payload including optional incomes, settings,
-  /// balance accounts, daily balance snapshots, and recurring expenses.
+  /// Builds a full backup v5 payload including optional incomes, settings,
+  /// balance accounts, daily balance snapshots, recurring expenses, and debts.
   Future<({
     String json,
     int categoriesCount,
@@ -529,11 +549,13 @@ class ExpensesProvider extends ChangeNotifier {
     List<DailyBalanceSnapshot> balanceSnapshots = const <DailyBalanceSnapshot>[],
     List<RecurringExpenseModel> recurringExpenses =
         const <RecurringExpenseModel>[],
+    List<DebtModel> debts = const <DebtModel>[],
+    List<DebtPaymentModel> debtPayments = const <DebtPaymentModel>[],
   }) async {
     final data = await _repository.getAllForBackup();
     final payload = <String, dynamic>{
       'app': 'masarify',
-      'version': 4,
+      'version': 5,
       'exportedAt': _clock().toIso8601String(),
       'categories': data.categories.map((c) => c.toJson()).toList(),
       'expenses': data.expenses.map((e) => e.toJson()).toList(),
@@ -541,6 +563,8 @@ class ExpensesProvider extends ChangeNotifier {
       'balanceAccounts': balanceAccounts.map((a) => a.toJson()).toList(),
       'balanceSnapshots': balanceSnapshots.map((s) => s.toJson()).toList(),
       'recurringExpenses': recurringExpenses.map((r) => r.toJson()).toList(),
+      'debts': debts.map((d) => d.toJson()).toList(),
+      'debtPayments': debtPayments.map((p) => p.toJson()).toList(),
       'settings': ?settingsJson,
     };
     return (
@@ -551,7 +575,7 @@ class ExpensesProvider extends ChangeNotifier {
     );
   }
 
-  /// Exports all categories, expenses, optional incomes/settings, daily balances, and recurring rules as JSON.
+  /// Exports all categories, expenses, optional incomes/settings, daily balances, recurring rules, and debts as JSON.
   Future<String> exportBackupJson({
     List<IncomeModel> incomes = const <IncomeModel>[],
     Map<String, dynamic>? settingsJson,
@@ -559,6 +583,8 @@ class ExpensesProvider extends ChangeNotifier {
     List<DailyBalanceSnapshot> balanceSnapshots = const <DailyBalanceSnapshot>[],
     List<RecurringExpenseModel> recurringExpenses =
         const <RecurringExpenseModel>[],
+    List<DebtModel> debts = const <DebtModel>[],
+    List<DebtPaymentModel> debtPayments = const <DebtPaymentModel>[],
   }) async {
     final bundle = await exportBackupBundle(
       incomes: incomes,
@@ -566,11 +592,13 @@ class ExpensesProvider extends ChangeNotifier {
       balanceAccounts: balanceAccounts,
       balanceSnapshots: balanceSnapshots,
       recurringExpenses: recurringExpenses,
+      debts: debts,
+      debtPayments: debtPayments,
     );
     return bundle.json;
   }
 
-  /// Validates and restores a v1, v2, v3, or v4 JSON backup.
+  /// Validates and restores a v1, v2, v3, v4, or v5 JSON backup.
   Future<({
     int categoriesCount,
     int expensesCount,
@@ -585,6 +613,10 @@ class ExpensesProvider extends ChangeNotifier {
     )? onRestoreBalance,
     Future<void> Function(List<RecurringExpenseModel> items)?
         onRestoreRecurring,
+    Future<void> Function(
+      List<DebtModel> debts,
+      List<DebtPaymentModel> payments,
+    )? onRestoreDebts,
   }) async {
     final decoded = jsonDecode(rawJson);
     if (decoded is! Map<String, dynamic>) {
@@ -642,6 +674,21 @@ class ExpensesProvider extends ChangeNotifier {
             .toList()
         : <RecurringExpenseModel>[];
 
+    final rawDebts = decoded['debts'];
+    final rawDebtPayments = decoded['debtPayments'];
+    final debts = rawDebts is List
+        ? rawDebts
+            .whereType<Map<String, dynamic>>()
+            .map(DebtModel.fromJson)
+            .toList()
+        : <DebtModel>[];
+    final debtPayments = rawDebtPayments is List
+        ? rawDebtPayments
+            .whereType<Map<String, dynamic>>()
+            .map(DebtPaymentModel.fromJson)
+            .toList()
+        : <DebtPaymentModel>[];
+
     await _repository.restoreFromBackup(categories, expenses);
     if (onRestoreIncomes != null && rawIncomes is List) {
       await onRestoreIncomes(incomes);
@@ -653,6 +700,9 @@ class ExpensesProvider extends ChangeNotifier {
         rawBalanceAccounts is List &&
         balanceAccounts.isNotEmpty) {
       await onRestoreBalance(balanceAccounts, balanceSnapshots);
+    }
+    if (onRestoreDebts != null && rawDebts is List) {
+      await onRestoreDebts(debts, debtPayments);
     }
     final rawSettings = decoded['settings'];
     if (onRestoreSettings != null && rawSettings is Map<String, dynamic>) {

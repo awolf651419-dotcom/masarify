@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:masarify/app.dart';
 import 'package:masarify/core/export/export_platform_bridge.dart';
+import 'package:masarify/core/notifications/notification_capture_bridge.dart';
 import 'package:masarify/core/receipts/receipt_platform_bridge.dart';
 import 'package:masarify/core/reminders/reminder_platform_bridge.dart';
 import 'package:masarify/core/security/app_lock_service.dart';
@@ -13,11 +14,15 @@ import 'package:masarify/core/widget/home_widget_bridge.dart';
 import 'package:masarify/data/cloud/cloud_backend_service.dart';
 import 'package:masarify/data/models/app_settings.dart';
 import 'package:masarify/data/models/balance_models.dart';
+import 'package:masarify/data/models/captured_notification_model.dart';
+import 'package:masarify/data/models/debt_model.dart';
 import 'package:masarify/data/models/expense_model.dart';
 import 'package:masarify/data/models/family_models.dart';
 import 'package:masarify/data/models/recurring_expense_model.dart';
 import 'package:masarify/data/repositories/balance_repository.dart';
+import 'package:masarify/data/repositories/captured_notification_repository.dart';
 import 'package:masarify/data/repositories/category_repository.dart';
+import 'package:masarify/data/repositories/debt_repository.dart';
 import 'package:masarify/data/repositories/expense_repository.dart';
 import 'package:masarify/data/repositories/family_member_repository.dart';
 import 'package:masarify/data/repositories/income_repository.dart';
@@ -40,6 +45,9 @@ Widget _buildTestApp({
   InMemoryFamilyMemberRepository? familyMemberRepoOverride,
   InMemoryBalanceRepository? balanceRepoOverride,
   InMemoryRecurringExpenseRepository? recurringRepoOverride,
+  InMemoryDebtRepository? debtRepoOverride,
+  InMemoryCapturedNotificationRepository? capturedNotifRepoOverride,
+  NotificationCaptureBridge? notificationCaptureBridgeOverride,
   InMemoryCloudBackendService? cloudServiceOverride,
   AppLockService? securityServiceOverride,
   ExportPlatformBridge? exportBridgeOverride,
@@ -77,6 +85,11 @@ Widget _buildTestApp({
     balanceRepository: balanceRepoOverride ?? InMemoryBalanceRepository(),
     recurringRepository:
         recurringRepoOverride ?? InMemoryRecurringExpenseRepository(),
+    debtRepository: debtRepoOverride ?? InMemoryDebtRepository(),
+    capturedNotificationRepository:
+        capturedNotifRepoOverride ?? InMemoryCapturedNotificationRepository(),
+    notificationCaptureBridge:
+        notificationCaptureBridgeOverride ?? FakeNotificationCaptureBridge(),
     cloudService: cloudServiceOverride ?? InMemoryCloudBackendService(),
     securityService:
         securityServiceOverride ?? AppLockService(bridge: FakeSecurityBridge()),
@@ -1527,6 +1540,298 @@ Total 175.50
       await tester.pumpAndSettle();
 
       expect(fakeWidget.pinWidgetCalls, 1);
+    },
+  );
+
+  testWidgets(
+    'bank notification capture drains Vodafone Cash/InstaPay, shows Home card, approves/dismisses, and supports manual paste',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final fakeBridge = FakeNotificationCaptureBridge(permissionGranted: true);
+      final expenseRepo = InMemoryExpenseRepository();
+      final fixedNow = DateTime(2026, 12, 28, 15, 0);
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          fixedNow: fixedNow,
+          expenseRepoOverride: expenseRepo,
+          notificationCaptureBridgeOverride: fakeBridge,
+          initialSettings: const AppSettings(
+            autoCheckUpdates: false,
+            updateManifestUrl: '',
+            bankNotificationCaptureEnabled: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      fakeBridge.emitRaw(
+        RawCapturedNotification(
+          id: 'r1',
+          packageName: 'com.egyptianbanks.instapay',
+          appLabel: 'InstaPay',
+          title: 'InstaPay',
+          body: 'You sent EGP 150.00 to Uber Egypt. Avail bal EGP 3,850.00.',
+          timestampMs: fixedNow.millisecondsSinceEpoch,
+        ),
+      );
+      fakeBridge.emitRaw(
+        RawCapturedNotification(
+          id: 'r2',
+          packageName: 'com.vodafone.cash',
+          appLabel: 'VF-Cash',
+          title: 'VF-Cash',
+          body: 'تم تحويل مبلغ 80 جنيه لرقم 01012345678 بنجاح.',
+          timestampMs: fixedNow.millisecondsSinceEpoch,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('captured_notifications_card')), findsOneWidget);
+      expect(find.textContaining('إشعارات بنكية ومحافظ مقترحة (2)'), findsOneWidget);
+
+      // Approve the first item quickly (Uber Egypt expense = 150).
+      await tester.tap(find.byKey(const Key('home_approve_notif_1')));
+      await tester.pumpAndSettle();
+      // Dismiss the second item.
+      await tester.tap(find.byKey(const Key('home_dismiss_notif_2')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('captured_notifications_card')), findsNothing);
+      final logged = await expenseRepo.getExpenses();
+      expect(logged.length, 1);
+      expect(logged.first.amount, 150.0);
+
+      // Open BankNotificationsScreen and test manual paste dialog.
+      await tester.tap(find.byKey(const Key('home_quick_bank_notifs')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('bank_notif_paste_manual_btn')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('bank_notif_manual_source_field')),
+        'CIB',
+      );
+      await tester.enterText(
+        find.byKey(const Key('bank_notif_manual_text_field')),
+        'تم خصم 320 جنيه لدى كارفور',
+      );
+      await tester.tap(find.byKey(const Key('bank_notif_manual_parse_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('كارفور'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'debts ledger adds owedToMe and owedByMe debts, logs partial payment with auto-expense, and settles in full',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final expenseRepo = InMemoryExpenseRepository();
+      final incomeRepo = InMemoryIncomeRepository();
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          expenseRepoOverride: expenseRepo,
+          incomeRepoOverride: incomeRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open DebtsScreen via Home quick chip.
+      await tester.tap(find.byKey(const Key('home_quick_debts')));
+      await tester.pumpAndSettle();
+
+      // Add "ليّا" debt: 1000 from أحمد
+      await tester.tap(find.byKey(const Key('fab_add_debt')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('debt_person_field')), 'أحمد');
+      await tester.enterText(find.byKey(const Key('debt_amount_field')), '1000');
+      await tester.tap(find.byKey(const Key('debt_save_button')));
+      await tester.pumpAndSettle();
+
+      // Add "عليّا" debt: 500 to كريم
+      await tester.tap(find.byKey(const Key('fab_add_debt')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(SegmentedButton<DebtDirection>),
+          matching: find.text('عليّا للناس'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('debt_person_field')), 'كريم');
+      await tester.enterText(find.byKey(const Key('debt_amount_field')), '500');
+      await tester.tap(find.byKey(const Key('debt_save_button')));
+      await tester.pumpAndSettle();
+
+      // Record partial payment of 200 on debt 2 (عليّا لكريم) -> auto-logs expense!
+      await tester.ensureVisible(find.byKey(const Key('debt_add_payment_2')));
+      await tester.tap(find.byKey(const Key('debt_add_payment_2')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('debt_payment_amount_field')),
+        '200',
+      );
+      await tester.tap(find.byKey(const Key('debt_payment_confirm_button')));
+      await tester.pumpAndSettle();
+
+      final expensesAfterPay = await expenseRepo.getExpenses();
+      expect(expensesAfterPay.length, 1);
+      expect(expensesAfterPay.first.amount, 200.0);
+
+      // Settle remaining 300 on debt 2 in full.
+      await tester.ensureVisible(find.byKey(const Key('debt_settle_full_2')));
+      await tester.tap(find.byKey(const Key('debt_settle_full_2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('debt_payment_confirm_button')));
+      await tester.pumpAndSettle();
+
+      expect((await expenseRepo.getExpenses()).length, 2);
+      expect(find.byKey(const Key('debt_card_2')), findsNothing); // moved to settled tab
+      await tester.tap(find.byKey(const Key('debts_filter_settled')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('debt_card_2')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'reports screen shows comparison card vs previous month and exports CSV & PDF via bridge',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final fixedNow = DateTime(2026, 12, 15, 12, 0);
+      final fakeExport = FakeExportPlatformBridge();
+      final expenseRepo = InMemoryExpenseRepository(
+        initialExpenses: <ExpenseModel>[
+          ExpenseModel(
+            id: 1,
+            amount: 1000,
+            categoryId: 2,
+            title: 'أكل ديسمبر',
+            date: DateTime(2026, 12, 10),
+            createdAt: fixedNow,
+            updatedAt: fixedNow,
+          ),
+          ExpenseModel(
+            id: 2,
+            amount: 800,
+            categoryId: 2,
+            title: 'أكل نوفمبر',
+            date: DateTime(2026, 11, 10),
+            createdAt: fixedNow,
+            updatedAt: fixedNow,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          fixedNow: fixedNow,
+          expenseRepoOverride: expenseRepo,
+          exportBridgeOverride: fakeExport,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('التقارير'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('reports_comparison_card')), findsOneWidget);
+      expect(find.text('+25%'), findsWidgets);
+
+      await tester.tap(find.byKey(const Key('reports_export_csv_button')));
+      await tester.pumpAndSettle();
+      expect(fakeExport.lastSharedFileName, endsWith('.csv'));
+      expect(fakeExport.lastSharedContent, startsWith('\uFEFF'));
+      expect(fakeExport.lastSharedContent, contains('أكل ديسمبر'));
+
+      await tester.tap(find.byKey(const Key('reports_export_pdf_button')));
+      await tester.pumpAndSettle();
+      expect(fakeExport.lastPdfHtml, contains('dir="rtl"'));
+      expect(fakeExport.lastPdfHtml, contains('أكل ديسمبر'));
+    },
+  );
+
+  testWidgets(
+    'automatic cloud backup uploads silently when enabled and signed in, prunes old auto backups, and preserves manual backups',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final cloud = InMemoryCloudBackendService();
+      await cloud.signInWithGoogle();
+      // Seed 6 old automatic backups + 1 manual backup.
+      for (var i = 0; i < 6; i++) {
+        await cloud.uploadBackup(
+          label: 'نسخة تلقائية · قديمة $i',
+          payloadJson: '{"version":5,"i":$i}',
+          categoriesCount: 9,
+          expensesCount: i,
+          incomesCount: 0,
+        );
+      }
+      await cloud.uploadBackup(
+        label: 'نسخة يدوية هامة',
+        payloadJson: '{"version":5,"manual":true}',
+        categoriesCount: 9,
+        expensesCount: 1,
+        incomesCount: 0,
+      );
+
+      final settingsRepo = InMemorySettingsRepository(
+        initial: const AppSettings(
+          autoCheckUpdates: false,
+          updateManifestUrl: '',
+          autoCloudBackupEnabled: false,
+        ),
+      );
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          cloudServiceOverride: cloud,
+          settingsRepoOverride: settingsRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open Settings and toggle Automatic Cloud Backup ON.
+      await tester.tap(find.text('الإعدادات'));
+      await tester.pumpAndSettle();
+      final settingsScroll = find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('setting_auto_cloud_backup_switch')),
+        250,
+        scrollable: settingsScroll.first,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('setting_auto_cloud_backup_switch')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('setting_auto_cloud_backup_switch')));
+      await tester.pumpAndSettle();
+      // Allow post-frame async upload + prune to complete.
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+
+      final backups = await cloud.listBackups();
+      final autoBackups =
+          backups.where((b) => b.label.startsWith('نسخة تلقائية')).toList();
+      final manualBackups =
+          backups.where((b) => b.label == 'نسخة يدوية هامة').toList();
+
+      expect(autoBackups.length, 5);
+      expect(manualBackups.length, 1);
+      final savedSettings = await settingsRepo.load();
+      expect(savedSettings.lastAutoCloudBackupAtMs, isNotNull);
+      expect(savedSettings.lastAutoCloudBackupHash, isNotEmpty);
     },
   );
 }

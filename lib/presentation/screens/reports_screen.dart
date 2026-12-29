@@ -1,28 +1,111 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:masarify/core/export/expense_report_exporter.dart';
+import 'package:masarify/core/export/export_platform_bridge.dart';
 import 'package:masarify/core/utils/budget_calculator.dart';
 import 'package:masarify/core/utils/currency_formatter.dart';
+import 'package:masarify/core/utils/date_period_calculator.dart';
+import 'package:masarify/core/utils/expense_report_analytics.dart';
 import 'package:masarify/data/models/period_range.dart';
 import 'package:masarify/presentation/widgets/donut_chart.dart';
 import 'package:masarify/presentation/widgets/period_header.dart';
 import 'package:masarify/presentation/widgets/trend_bar_chart.dart';
+import 'package:masarify/state/categories_provider.dart';
 import 'package:masarify/state/expenses_provider.dart';
 import 'package:masarify/state/family_provider.dart';
 import 'package:masarify/state/incomes_provider.dart';
+import 'package:masarify/state/recurring_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:provider/provider.dart';
 
-/// Reports & analytics screen with budget pace, KPI cards, donut chart,
-/// trend bar chart, and interactive category breakdown.
+/// Reports & analytics screen with budget pace, CSV/PDF export, month-over-month
+/// comparison & forecast, KPI cards, donut chart, trend bar chart, and
+/// interactive category breakdown.
 class ReportsScreen extends StatelessWidget {
   const ReportsScreen({super.key, required this.onCategorySelected});
 
   final ValueChanged<int> onCategorySelected;
+
+  Future<void> _exportCsv(
+    BuildContext context, {
+    required String periodLabel,
+    required String currency,
+    required BudgetSummary budget,
+    required PeriodComparisonResult? comparison,
+  }) async {
+    final expensesProvider = context.read<ExpensesProvider>();
+    final categoriesById = context.read<CategoriesProvider>().byId;
+    final bridge = context.read<ExportPlatformBridge>();
+    final csv = ExpenseReportExporter.buildCsv(
+      periodLabel: periodLabel,
+      currencySymbol: currency,
+      expenses: expensesProvider.expenses,
+      categoriesById: categoriesById,
+      breakdown: expensesProvider.categoryBreakdown,
+      budget: budget,
+      comparison: comparison,
+    );
+    final range = expensesProvider.currentRange;
+    final fileName =
+        'masarify_expenses_${range.start.year}_${range.start.month.toString().padLeft(2, '0')}.csv';
+    final ok = await bridge.shareTextFile(
+      fileName: fileName,
+      mimeType: 'text/csv',
+      content: csv,
+    );
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'تم تجهيز تقرير المصروفات (Excel CSV) للمشاركة'
+              : 'تعذر مشاركة ملف التقرير على هذا الجهاز',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _exportPdf(
+    BuildContext context, {
+    required String periodLabel,
+    required String currency,
+    required BudgetSummary budget,
+    required PeriodComparisonResult? comparison,
+  }) async {
+    final expensesProvider = context.read<ExpensesProvider>();
+    final categoriesById = context.read<CategoriesProvider>().byId;
+    final bridge = context.read<ExportPlatformBridge>();
+    final html = ExpenseReportExporter.buildPrintableHtml(
+      periodLabel: periodLabel,
+      currencySymbol: currency,
+      expenses: expensesProvider.expenses,
+      categoriesById: categoriesById,
+      breakdown: expensesProvider.categoryBreakdown,
+      budget: budget,
+      comparison: comparison,
+    );
+    final ok = await bridge.printHtmlToPdf(
+      jobName: 'تقرير المصروفات - $periodLabel',
+      htmlContent: html,
+    );
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'تم فتح معاينة الطباعة / حفظ PDF'
+              : 'تعذر فتح نافذة الطباعة / PDF على هذا الجهاز',
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final expensesProvider = context.watch<ExpensesProvider>();
     final incomesProvider = context.watch<IncomesProvider>();
     final familyProvider = context.watch<FamilyProvider>();
+    final categoriesProvider = context.watch<CategoriesProvider>();
+    final recurringProvider = context.watch<RecurringProvider>();
     final settings = context.watch<SettingsProvider>();
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -31,6 +114,10 @@ class ReportsScreen extends StatelessWidget {
     final breakdown = expensesProvider.categoryBreakdown;
     final trendBuckets = expensesProvider.trendBuckets;
     final highest = expensesProvider.highestExpense;
+    final periodLabel = DatePeriodCalculator.formatPeriodLabel(
+      expensesProvider.currentRange,
+      monthStartDay: settings.monthStartDay,
+    );
 
     final receivedFromFather = settings.familyRole.isFather
         ? 0.0
@@ -41,6 +128,19 @@ class ReportsScreen extends StatelessWidget {
       totalSpent: expensesProvider.totalAmount,
       range: expensesProvider.currentRange,
     );
+
+    final comparison = !expensesProvider.filter.hasCustomDateRange
+        ? ExpenseReportAnalytics.compare(
+            currentExpenses: expensesProvider.expenses,
+            previousExpenses: expensesProvider.previousPeriodExpenses,
+            currentRange: expensesProvider.currentRange,
+            previousRange: expensesProvider.previousPeriodRange,
+            categoriesById: categoriesProvider.byId,
+            monthStartDay: settings.monthStartDay,
+            totalIncome: totalIncome,
+            recurringRules: recurringProvider.items,
+          )
+        : null;
 
     final trendTitle = switch (expensesProvider.periodType) {
       PeriodType.daily => 'توزيع المصروفات خلال اليوم',
@@ -53,7 +153,48 @@ class ReportsScreen extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
       children: <Widget>[
         const PeriodHeader(),
+        const SizedBox(height: 10),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const Key('reports_export_csv_button'),
+                onPressed: () => _exportCsv(
+                  context,
+                  periodLabel: periodLabel,
+                  currency: currency,
+                  budget: budget,
+                  comparison: comparison,
+                ),
+                icon: const Icon(Icons.table_chart_outlined, size: 18),
+                label: const Text('تصدير Excel (CSV)'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const Key('reports_export_pdf_button'),
+                onPressed: () => _exportPdf(
+                  context,
+                  periodLabel: periodLabel,
+                  currency: currency,
+                  budget: budget,
+                  comparison: comparison,
+                ),
+                icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                label: const Text('تصدير / طباعة PDF'),
+              ),
+            ),
+          ],
+        ),
         const SizedBox(height: 12),
+        if (comparison != null) ...<Widget>[
+          _PeriodComparisonCard(
+            comparison: comparison,
+            currencySymbol: currency,
+          ),
+          const SizedBox(height: 12),
+        ],
         if (budget.hasBudget) ...<Widget>[
           Card(
             child: Padding(
@@ -505,6 +646,169 @@ class _KpiCard extends StatelessWidget {
                 ),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PeriodComparisonCard extends StatelessWidget {
+  const _PeriodComparisonCard({
+    required this.comparison,
+    required this.currencySymbol,
+  });
+
+  final PeriodComparisonResult comparison;
+  final String currencySymbol;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final delta = comparison.deltaAmount;
+    final isUp = delta > 0.005;
+    final isDown = delta < -0.005;
+    final accent = isUp
+        ? colors.error
+        : (isDown ? const Color(0xFF16A34A) : colors.onSurfaceVariant);
+
+    final pctText = comparison.deltaPercent == null
+        ? (comparison.currentTotal > 0 ? 'جديد' : '0%')
+        : '${comparison.deltaPercent! > 0 ? "+" : ""}${comparison.deltaPercent!.toStringAsFixed(0)}%';
+
+    return Card(
+      key: const Key('reports_comparison_card'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    'مقارنة مع الفترة السابقة',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    pctText,
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: accent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'مقابل ${comparison.previousPeriodLabel}: ${CurrencyFormatter.format(comparison.previousTotal, symbol: currencySymbol)} '
+              '· الفرق: ${isUp ? "+" : ""}${CurrencyFormatter.format(delta, symbol: currencySymbol)}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (comparison.projectedPeriodTotal != null) ...<Widget>[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: colors.primary.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Text(
+                      'التوقع بنهاية الفترة (${comparison.remainingDays} يوم متبقي): '
+                      '${CurrencyFormatter.format(comparison.projectedPeriodTotal!, symbol: currencySymbol)}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (comparison.upcomingRecurringTotal > 0 ||
+                        comparison.projectedRemainingBudget != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          <String>[
+                            if (comparison.upcomingRecurringTotal > 0)
+                              'تشمل ${CurrencyFormatter.format(comparison.upcomingRecurringTotal, symbol: currencySymbol)} مصاريف متكررة قادمة',
+                            if (comparison.projectedRemainingBudget != null)
+                              comparison.projectedRemainingBudget! >= 0
+                                  ? 'فائض متوقع: ${CurrencyFormatter.format(comparison.projectedRemainingBudget!, symbol: currencySymbol)}'
+                                  : 'عجز متوقع: ${CurrencyFormatter.format(comparison.projectedRemainingBudget!.abs(), symbol: currencySymbol)}',
+                          ].join(' · '),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            if (comparison.categoryDeltas.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              ...comparison.categoryDeltas.take(4).map((item) {
+                final catAccent = item.isIncrease
+                    ? colors.error
+                    : (item.isDecrease
+                        ? const Color(0xFF16A34A)
+                        : colors.onSurfaceVariant);
+                final catPct = item.deltaPercent == null
+                    ? (item.currentTotal > 0 ? 'جديد' : '0%')
+                    : '${item.deltaPercent! > 0 ? "+" : ""}${item.deltaPercent!.toStringAsFixed(0)}%';
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(item.category.icon, size: 16, color: item.category.color),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          item.category.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Text(
+                          '${item.isIncrease ? "+" : ""}${CurrencyFormatter.formatCompact(item.deltaAmount)} ($catPct)',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: catAccent,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
           ],
         ),
       ),
