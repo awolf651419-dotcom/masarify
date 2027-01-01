@@ -1,11 +1,11 @@
 {
-  "versionCode": 5,
-  "versionName": "1.3.0",
-  "arm64ApkUrl": "https://raw.githubusercontent.com/awolf651419-dotcom/masarify/ota-releases/masarify-v1.3.0-arm64.apk",
-  "universalApkUrl": "https://raw.githubusercontent.com/awolf651419-dotcom/masarify/ota-releases/masarify-v1.3.0.apk",
-  "arm64Sha256": "a575d639db83316445e710ef057bf9b64566f66779b7638a04602f2542b2e8c2",
-  "sha256": "60da86de0da4dbab8a841cacb42c2f4c72a57f23c062ddd4ed685bb75d153bb2",
+  "versionCode": 6,
+  "versionName": "1.3.1",
+  "arm64ApkUrl": "https://raw.githubusercontent.com/awolf651419-dotcom/masarify/ota-releases/masarify-v1.3.1-arm64.apk",
+  "universalApkUrl": "https://raw.githubusercontent.com/awolf651419-dotcom/masarify/ota-releases/masarify-v1.3.1.apk",
+  "arm64Sha256": "e60975510ab70b142c7220f7c2de72005bec080d5f1d8866874b147d14c7e5f2",
+  "sha256": "ea8ec8616f5a0342f405abae43b138d8b6ad9a26ad8883f56ae73209f8da55ca",
   "releaseNotes": "تحديث (v1.3.0): قراءة إشعارات البنوك وفودافون كاش وإنستاباي تلقائياً محلياً، دفتر الديون والسلف (ليّا/عليّا) مع الدفعات الجزئية، مقارنة الشهور وتوقع نهاية الشهر وتصدير تقارير المصروفات CSV/PDF، والنسخ الاحتياطي السحابي التلقائي.",
   "mandatory": false,
-  "publishedAt": "2027-01-01T21:13:46Z"
+  "publishedAt": "2027-01-01T22:07:10Z"
 }
