@@ -21,12 +21,14 @@ class MemberDetailScreen extends StatelessWidget {
     required this.memberName,
     required this.memberRole,
     this.fallbackAllowance = 0.0,
+    this.localId,
   });
 
   final String memberKey;
   final String memberName;
   final FamilyRole memberRole;
   final double fallbackAllowance;
+  final int? localId;
 
   Future<void> _assignAllowance(BuildContext context) async {
     final result = await showDialog<({
@@ -78,6 +80,146 @@ class MemberDetailScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _editIncome(
+    BuildContext context,
+    FamilyIncomeEntry income,
+  ) async {
+    final result = await showDialog<({
+      IncomeType type,
+      double amount,
+      String title,
+      bool logAsFatherExpense,
+    })>(
+      context: context,
+      builder: (_) => _AssignMemberIncomeDialog(
+        memberName: memberName,
+        existingIncome: income,
+      ),
+    );
+    if (result == null || !context.mounted) return;
+
+    await context.read<FamilyProvider>().updateFamilyIncome(
+          FamilyIncomeEntry(
+            id: income.id,
+            familyId: income.familyId,
+            targetMemberUid: income.targetMemberUid,
+            targetMemberName: income.targetMemberName,
+            createdByUid: income.createdByUid,
+            typeKey: result.type.key,
+            amount: result.amount,
+            title: result.title,
+            note: income.note,
+            date: income.date,
+            createdAt: income.createdAt,
+            updatedAt: DateTime.now(),
+          ),
+        );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم تعديل البند بنجاح')),
+      );
+    }
+  }
+
+  Future<void> _confirmDeleteIncome(
+    BuildContext context,
+    FamilyIncomeEntry income,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف البند'),
+        content: const Text('هل أنت متأكد من حذف هذا المصروف/المكافأة المرسل؟'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await context.read<FamilyProvider>().deleteFamilyIncomeById(income.id);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم حذف البند بنجاح')),
+      );
+    }
+  }
+
+  Future<void> _confirmDeleteExpense(
+    BuildContext context,
+    FamilyExpenseEntry expense,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف المصروف'),
+        content: Text(
+          'هل أنت متأكد من حذف "${expense.title.isNotEmpty ? expense.title : expense.categoryName}" من حساب المتابعة؟',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await context.read<FamilyProvider>().deleteFamilyExpenseById(expense.id);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم حذف المصروف من سجل المتابعة')),
+      );
+    }
+  }
+
+  Future<void> _confirmDeleteLocalMember(BuildContext context) async {
+    final id = localId;
+    if (id == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف فرد الأسرة'),
+        content: Text('هل أنت متأكد من حذف "$memberName"؟'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await context.read<FamilyProvider>().deleteLocalMember(id);
+    if (context.mounted) Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final familyProvider = context.watch<FamilyProvider>();
@@ -87,6 +229,9 @@ class MemberDetailScreen extends StatelessWidget {
     final range = expensesProvider.currentRange;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final canManageCloud = familyProvider.isFamilyOwner;
+    final currentUid = familyProvider.currentUser?.uid;
+    final lastSyncedAt = familyProvider.lastSyncedAt;
 
     final expenses = familyProvider.expensesForMember(memberKey, range);
     final incomes = familyProvider.incomesForMember(memberKey, range);
@@ -120,6 +265,29 @@ class MemberDetailScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text('$memberName · ${memberRole.shortLabelAr}'),
+        actions: <Widget>[
+          IconButton(
+            key: const Key('member_detail_refresh_button'),
+            tooltip: 'تحديث',
+            onPressed: familyProvider.isRefreshing
+                ? null
+                : () => familyProvider.refreshFamily(showIndicator: true),
+            icon: familyProvider.isRefreshing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
+          ),
+          if (localId != null)
+            IconButton(
+              key: const Key('member_detail_delete_local_button'),
+              tooltip: 'حذف الفرد',
+              onPressed: () => _confirmDeleteLocalMember(context),
+              icon: Icon(Icons.delete_outline_rounded, color: colors.error),
+            ),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _assignAllowance(context),
@@ -129,26 +297,42 @@ class MemberDetailScreen extends StatelessWidget {
           style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700),
         ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-        children: <Widget>[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Text(
-                    DatePeriodCalculator.formatPeriodLabel(
-                      range,
-                      monthStartDay: settings.monthStartDay,
+      body: RefreshIndicator(
+        onRefresh: () => familyProvider.refreshFamily(showIndicator: true),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+          children: <Widget>[
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            DatePeriodCalculator.formatPeriodLabel(
+                              range,
+                              monthStartDay: settings.monthStartDay,
+                            ),
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: colors.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        if (lastSyncedAt != null)
+                          Text(
+                            'آخر تحديث: ${DatePeriodCalculator.formatTime(lastSyncedAt)}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
                     ),
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: colors.primary,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
+                    const SizedBox(height: 10),
                   Row(
                     children: <Widget>[
                       Expanded(
@@ -239,15 +423,44 @@ class MemberDetailScreen extends StatelessWidget {
                     subtitle: Text(
                       '${type.labelAr} · ${DatePeriodCalculator.formatShortDate(inc.date)}',
                     ),
-                    trailing: Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Text(
-                        CurrencyFormatter.format(inc.amount, symbol: currency),
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF16A34A),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Text(
+                            CurrencyFormatter.format(
+                              inc.amount,
+                              symbol: currency,
+                            ),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF16A34A),
+                            ),
+                          ),
                         ),
-                      ),
+                        if (canManageCloud) ...<Widget>[
+                          IconButton(
+                            key: Key('edit_family_income_${inc.id}'),
+                            tooltip: 'تعديل البند',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            onPressed: () => _editIncome(context, inc),
+                          ),
+                          IconButton(
+                            key: Key('delete_family_income_${inc.id}'),
+                            tooltip: 'حذف البند',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                              color: colors.error,
+                            ),
+                            onPressed: () =>
+                                _confirmDeleteIncome(context, inc),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ),
@@ -372,18 +585,39 @@ class MemberDetailScreen extends StatelessWidget {
                     subtitle: Text(
                       '${e.categoryName} · ${DatePeriodCalculator.formatShortDate(e.date)} ${DatePeriodCalculator.formatTime(e.date)}',
                     ),
-                    trailing: Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Text(
-                        CurrencyFormatter.format(e.amount, symbol: currency),
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Text(
+                            CurrencyFormatter.format(
+                              e.amount,
+                              symbol: currency,
+                            ),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        if (canManageCloud || e.memberUid == currentUid)
+                          IconButton(
+                            key: Key('delete_family_expense_${e.id}'),
+                            tooltip: 'حذف من سجل المتابعة',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                              color: colors.error,
+                            ),
+                            onPressed: () => _confirmDeleteExpense(context, e),
+                          ),
+                      ],
                     ),
                   ),
                 ),
               );
             }),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -439,9 +673,13 @@ class _MiniStat extends StatelessWidget {
 }
 
 class _AssignMemberIncomeDialog extends StatefulWidget {
-  const _AssignMemberIncomeDialog({required this.memberName});
+  const _AssignMemberIncomeDialog({
+    required this.memberName,
+    this.existingIncome,
+  });
 
   final String memberName;
+  final FamilyIncomeEntry? existingIncome;
 
   @override
   State<_AssignMemberIncomeDialog> createState() =>
@@ -449,11 +687,31 @@ class _AssignMemberIncomeDialog extends StatefulWidget {
 }
 
 class _AssignMemberIncomeDialogState extends State<_AssignMemberIncomeDialog> {
-  final _amountController = TextEditingController();
-  final _titleController = TextEditingController();
-  IncomeType _type = IncomeType.allowance;
+  late final TextEditingController _amountController;
+  late final TextEditingController _titleController;
+  late IncomeType _type;
   bool _logAsFatherExpense = true;
   String? _errorText;
+
+  bool get _isEditing => widget.existingIncome != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existingIncome;
+    _amountController = TextEditingController(
+      text: existing != null
+          ? existing.amount.toStringAsFixed(
+              existing.amount % 1 == 0 ? 0 : 2,
+            )
+          : '',
+    );
+    _titleController = TextEditingController(text: existing?.title ?? '');
+    _type = existing != null
+        ? IncomeType.fromKey(existing.typeKey)
+        : IncomeType.allowance;
+    _logAsFatherExpense = existing == null;
+  }
 
   @override
   void dispose() {
@@ -474,14 +732,18 @@ class _AssignMemberIncomeDialogState extends State<_AssignMemberIncomeDialog> {
       type: _type,
       amount: amount,
       title: _titleController.text.trim(),
-      logAsFatherExpense: _logAsFatherExpense,
+      logAsFatherExpense: _isEditing ? false : _logAsFatherExpense,
     ));
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text('إضافة رصيد لـ ${widget.memberName}'),
+      title: Text(
+        _isEditing
+            ? 'تعديل رصيد ${widget.memberName}'
+            : 'إضافة رصيد لـ ${widget.memberName}',
+      ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -526,17 +788,19 @@ class _AssignMemberIncomeDialogState extends State<_AssignMemberIncomeDialog> {
                 hintText: 'مثال: مصروف الشهر',
               ),
             ),
-            const SizedBox(height: 6),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _logAsFatherExpense,
-              onChanged: (v) =>
-                  setState(() => _logAsFatherExpense = v ?? true),
-              title: const Text(
-                'تسجيله أيضاً ضمن مصروفات الأب',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            if (!_isEditing) ...<Widget>[
+              const SizedBox(height: 6),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _logAsFatherExpense,
+                onChanged: (v) =>
+                    setState(() => _logAsFatherExpense = v ?? true),
+                title: const Text(
+                  'تسجيله أيضاً ضمن مصروفات الأب',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -548,7 +812,7 @@ class _AssignMemberIncomeDialogState extends State<_AssignMemberIncomeDialog> {
         FilledButton(
           key: const Key('confirm_assign_member_income_button'),
           onPressed: _save,
-          child: const Text('حفظ وإرسال'),
+          child: Text(_isEditing ? 'حفظ التعديل' : 'حفظ وإرسال'),
         ),
       ],
     );

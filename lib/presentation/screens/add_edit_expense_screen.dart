@@ -452,7 +452,11 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    final familyProvider = context.read<FamilyProvider>();
     await context.read<ExpensesProvider>().deleteExpense(existing!.id!);
+    if (familyProvider.isLinkedToFamily) {
+      await familyProvider.deleteExpenseFromFamily(existing);
+    }
     if (mounted) Navigator.of(context).pop(true);
   }
 

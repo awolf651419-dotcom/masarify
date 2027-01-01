@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:masarify/core/utils/arabic_normalizer.dart';
 import 'package:masarify/core/utils/currency_formatter.dart';
+import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/data/models/family_models.dart';
 import 'package:masarify/data/models/income_model.dart';
 import 'package:masarify/presentation/screens/member_detail_screen.dart';
@@ -134,6 +135,77 @@ class _FamilyScreenState extends State<FamilyScreen> {
         );
   }
 
+  Future<void> _editLocalMember(
+    BuildContext context,
+    FamilyMemberSummary summary,
+  ) async {
+    final localId = summary.localId;
+    if (localId == null) return;
+    final familyProvider = context.read<FamilyProvider>();
+    final existing = familyProvider.localMembers
+        .where((m) => m.id == localId)
+        .firstOrNull;
+    if (existing == null) return;
+
+    final result = await showDialog<({
+      String name,
+      FamilyRole role,
+      double allowance,
+    })>(
+      context: context,
+      builder: (_) => _AddFamilyMemberDialog(existing: existing),
+    );
+    if (result == null || !context.mounted) return;
+
+    await familyProvider.updateLocalMember(
+      existing.copyWith(
+        name: result.name,
+        role: result.role,
+        monthlyAllowance: result.allowance,
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteLocalMember(
+    BuildContext context,
+    FamilyMemberSummary summary,
+  ) async {
+    final localId = summary.localId;
+    if (localId == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف فرد الأسرة'),
+        content: Text('هل أنت متأكد من حذف "${summary.name}"؟'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await context.read<FamilyProvider>().deleteLocalMember(localId);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تم حذف "${summary.name}"')),
+      );
+    }
+  }
+
+  Future<void> _refreshFamily(BuildContext context) async {
+    await context.read<FamilyProvider>().refreshFamily(showIndicator: true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsProvider>();
@@ -146,10 +218,14 @@ class _FamilyScreenState extends State<FamilyScreen> {
     final range = expensesProvider.currentRange;
     final activeFamily = familyProvider.activeFamily;
     final summaries = familyProvider.buildMemberSummaries(range);
+    final lastSyncedAt = familyProvider.lastSyncedAt;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-      children: <Widget>[
+    return RefreshIndicator(
+      onRefresh: () => _refreshFamily(context),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+        children: <Widget>[
         // Role & Google Account Card
         Card(
           child: Padding(
@@ -366,13 +442,39 @@ class _FamilyScreenState extends State<FamilyScreen> {
           Row(
             children: <Widget>[
               Expanded(
-                child: Text(
-                  'أفراد الأسرة (${summaries.length})',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    fontWeight: FontWeight.w700,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'أفراد الأسرة (${summaries.length})',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (lastSyncedAt != null)
+                      Text(
+                        'آخر تحديث: ${DatePeriodCalculator.formatTime(lastSyncedAt)}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
                 ),
+              ),
+              IconButton(
+                key: const Key('family_refresh_button'),
+                tooltip: 'تحديث بيانات الأسرة',
+                onPressed: familyProvider.isRefreshing
+                    ? null
+                    : () => _refreshFamily(context),
+                icon: familyProvider.isRefreshing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 20),
               ),
               TextButton.icon(
                 key: const Key('add_local_member_button'),
@@ -409,6 +511,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
                             memberName: m.name,
                             memberRole: m.role,
                             fallbackAllowance: m.baseAllowance,
+                            localId: m.localId,
                           ),
                         ),
                       );
@@ -450,6 +553,27 @@ class _FamilyScreenState extends State<FamilyScreen> {
                                   ],
                                 ),
                               ),
+                              if (!m.isLinked && m.localId != null) ...<Widget>[
+                                IconButton(
+                                  key: Key('edit_member_${m.name}'),
+                                  tooltip: 'تعديل الفرد',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.edit_outlined, size: 18),
+                                  onPressed: () => _editLocalMember(context, m),
+                                ),
+                                IconButton(
+                                  key: Key('delete_member_${m.name}'),
+                                  tooltip: 'حذف الفرد',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 18,
+                                    color: colors.error,
+                                  ),
+                                  onPressed: () =>
+                                      _confirmDeleteLocalMember(context, m),
+                                ),
+                              ],
                               const Icon(Icons.chevron_left_rounded),
                             ],
                           ),
@@ -550,12 +674,32 @@ class _FamilyScreenState extends State<FamilyScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'تم الربط مع الأب (${activeFamily.ownerName}) — يتم مشاركة مصاريفك تلقائياً أول بأول.',
+                              lastSyncedAt != null
+                                  ? 'تم الربط مع الأب (${activeFamily.ownerName}) — آخر تحديث: ${DatePeriodCalculator.formatTime(lastSyncedAt)}'
+                                  : 'تم الربط مع الأب (${activeFamily.ownerName}) — يتم مشاركة مصاريفك تلقائياً أول بأول.',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: const Color(0xFF15803D),
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
+                          ),
+                          IconButton(
+                            tooltip: 'تحديث',
+                            onPressed: familyProvider.isRefreshing
+                                ? null
+                                : () => _refreshFamily(context),
+                            icon: familyProvider.isRefreshing
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.refresh_rounded,
+                                    color: Color(0xFF16A34A),
+                                  ),
                           ),
                         ],
                       ),
@@ -608,7 +752,8 @@ class _FamilyScreenState extends State<FamilyScreen> {
             ),
           ),
         ],
-      ],
+        ],
+      ),
     );
   }
 }
@@ -667,17 +812,38 @@ class _SimpleTextDialogState extends State<_SimpleTextDialog> {
 }
 
 class _AddFamilyMemberDialog extends StatefulWidget {
-  const _AddFamilyMemberDialog();
+  const _AddFamilyMemberDialog({this.existing});
+
+  final FamilyMemberLocal? existing;
 
   @override
   State<_AddFamilyMemberDialog> createState() => _AddFamilyMemberDialogState();
 }
 
 class _AddFamilyMemberDialogState extends State<_AddFamilyMemberDialog> {
-  final _nameController = TextEditingController();
-  final _allowanceController = TextEditingController();
-  FamilyRole _role = FamilyRole.wife;
+  late final TextEditingController _nameController;
+  late final TextEditingController _allowanceController;
+  late FamilyRole _role;
   String? _error;
+
+  bool get _isEditing => widget.existing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _nameController = TextEditingController(text: existing?.name ?? '');
+    _allowanceController = TextEditingController(
+      text: existing != null && existing.monthlyAllowance > 0
+          ? existing.monthlyAllowance.toStringAsFixed(
+              existing.monthlyAllowance % 1 == 0 ? 0 : 2,
+            )
+          : '',
+    );
+    _role = existing?.role == FamilyRole.child
+        ? FamilyRole.child
+        : FamilyRole.wife;
+  }
 
   @override
   void dispose() {
@@ -706,7 +872,7 @@ class _AddFamilyMemberDialogState extends State<_AddFamilyMemberDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('إضافة فرد للأسرة'),
+      title: Text(_isEditing ? 'تعديل فرد الأسرة' : 'إضافة فرد للأسرة'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -762,7 +928,7 @@ class _AddFamilyMemberDialogState extends State<_AddFamilyMemberDialog> {
         FilledButton(
           key: const Key('save_local_member_button'),
           onPressed: _save,
-          child: const Text('إضافة'),
+          child: Text(_isEditing ? 'حفظ' : 'إضافة'),
         ),
       ],
     );

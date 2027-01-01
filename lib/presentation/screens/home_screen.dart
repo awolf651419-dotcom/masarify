@@ -109,7 +109,13 @@ class _HomeScreenState extends State<HomeScreen> {
     final id = expense.id;
     if (id == null) return;
     final provider = context.read<ExpensesProvider>();
+    final familyProvider = context.read<FamilyProvider>();
+    final categoriesProvider = context.read<CategoriesProvider>();
+    final settings = context.read<SettingsProvider>();
     await provider.deleteExpense(id);
+    if (familyProvider.isLinkedToFamily) {
+      await familyProvider.deleteExpenseFromFamily(expense);
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -118,7 +124,18 @@ class _HomeScreenState extends State<HomeScreen> {
           content: const Text('تم حذف المصروف'),
           action: SnackBarAction(
             label: 'تراجع',
-            onPressed: () => provider.restoreExpense(expense),
+            onPressed: () async {
+              await provider.restoreExpense(expense);
+              final cat = categoriesProvider.categoryById(expense.categoryId);
+              if (cat != null && familyProvider.isLinkedToFamily) {
+                await familyProvider.syncExpenseToFamily(
+                  expense: expense,
+                  category: cat,
+                  memberName: settings.userDisplayName,
+                  role: settings.familyRole,
+                );
+              }
+            },
           ),
         ),
       );

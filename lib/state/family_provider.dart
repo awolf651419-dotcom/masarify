@@ -54,6 +54,7 @@ class FamilyProvider extends ChangeNotifier {
   final FamilyMemberRepository _memberRepo;
 
   StreamSubscription<CloudUser?>? _authSub;
+  StreamSubscription<FamilyGroup?>? _familySub;
   StreamSubscription<List<FamilyExpenseEntry>>? _expSub;
   StreamSubscription<List<FamilyIncomeEntry>>? _incSub;
 
@@ -65,6 +66,8 @@ class FamilyProvider extends ChangeNotifier {
   List<CloudBackupSnapshot> _cloudBackups = <CloudBackupSnapshot>[];
 
   bool _isBusy = false;
+  bool _isRefreshing = false;
+  DateTime? _lastSyncedAt;
   String? _errorMessage;
   FamilyRole _currentRole = FamilyRole.father;
 
@@ -79,8 +82,14 @@ class FamilyProvider extends ChangeNotifier {
   List<CloudBackupSnapshot> get cloudBackups =>
       List.unmodifiable(_cloudBackups);
   bool get isBusy => _isBusy;
+  bool get isRefreshing => _isRefreshing;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
   String? get errorMessage => _errorMessage;
   bool get isLinkedToFamily => _activeFamily != null;
+  bool get isFamilyOwner =>
+      _activeFamily != null &&
+      _currentUser != null &&
+      _activeFamily!.ownerId == _currentUser!.uid;
 
   void syncRole(FamilyRole role) {
     if (_currentRole == role) return;
@@ -164,19 +173,28 @@ class FamilyProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshFamily() async {
-    if (_currentUser == null) return;
+  Future<void> refreshFamily({bool showIndicator = false}) async {
+    if (showIndicator) {
+      _isRefreshing = true;
+      _errorMessage = null;
+      notifyListeners();
+    }
     try {
+      _localMembers = await _memberRepo.getAll();
+      if (_currentUser == null) return;
       _activeFamily = await _cloud.loadMyFamily();
       final fam = _activeFamily;
       final user = _currentUser;
       if (fam != null && user != null && fam.memberRoles.containsKey(user.uid)) {
         _currentRole = FamilyRole.fromKey(fam.memberRoles[user.uid]);
       }
+      _lastSyncedAt = DateTime.now();
+      _errorMessage = null;
       _attachFamilyStreams();
-      notifyListeners();
     } catch (e) {
       _errorMessage = '$e';
+    } finally {
+      if (showIndicator) _isRefreshing = false;
       notifyListeners();
     }
   }
@@ -266,6 +284,12 @@ class FamilyProvider extends ChangeNotifier {
     return created;
   }
 
+  Future<void> updateLocalMember(FamilyMemberLocal member) async {
+    await _memberRepo.update(member);
+    _localMembers = await _memberRepo.getAll();
+    notifyListeners();
+  }
+
   Future<void> deleteLocalMember(int id) async {
     await _memberRepo.delete(id);
     _localMembers = await _memberRepo.getAll();
@@ -282,10 +306,12 @@ class FamilyProvider extends ChangeNotifier {
     final fam = _activeFamily;
     final user = _currentUser;
     if (fam == null || user == null) return;
+    final remoteId = _resolveRemoteExpenseId(expense);
+    if (remoteId == null) return;
     try {
       await _cloud.pushFamilyExpense(
         FamilyExpenseEntry(
-          id: expense.remoteId ?? 'exp_${expense.id ?? DateTime.now().microsecondsSinceEpoch}',
+          id: remoteId,
           familyId: fam.id,
           memberUid: user.uid,
           memberName: fam.memberNames[user.uid] ??
@@ -305,9 +331,46 @@ class FamilyProvider extends ChangeNotifier {
           updatedAt: expense.updatedAt,
         ),
       );
+      _lastSyncedAt = DateTime.now();
+      notifyListeners();
     } catch (_) {
       // Fail silently when offline; local SQLite remains source of truth.
     }
+  }
+
+  /// Deletes a locally deleted expense from the linked Firestore family group.
+  Future<void> deleteExpenseFromFamily(ExpenseModel expense) async {
+    final fam = _activeFamily;
+    final user = _currentUser;
+    if (fam == null || user == null) return;
+    final remoteId = _resolveRemoteExpenseId(expense);
+    if (remoteId == null) return;
+    try {
+      await _cloud.deleteFamilyExpense(fam.id, remoteId);
+      _familyExpenses =
+          _familyExpenses.where((e) => e.id != remoteId).toList();
+      _lastSyncedAt = DateTime.now();
+      notifyListeners();
+    } catch (_) {
+      // Best-effort cloud sync when offline.
+    }
+  }
+
+  /// Deletes a synced family expense by Firestore document ID.
+  Future<void> deleteFamilyExpenseById(String expenseId) async {
+    final fam = _activeFamily;
+    if (fam == null || expenseId.isEmpty) return;
+    await _cloud.deleteFamilyExpense(fam.id, expenseId);
+    _familyExpenses = _familyExpenses.where((e) => e.id != expenseId).toList();
+    _lastSyncedAt = DateTime.now();
+    notifyListeners();
+  }
+
+  String? _resolveRemoteExpenseId(ExpenseModel expense) {
+    final explicit = expense.remoteId?.trim();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    if (expense.id != null) return 'exp_${expense.id}';
+    return null;
   }
 
   /// Sends an allowance, bonus, incentive, or advance to a family member.
@@ -340,7 +403,43 @@ class FamilyProvider extends ChangeNotifier {
           updatedAt: now,
         ),
       );
+      _lastSyncedAt = DateTime.now();
+      notifyListeners();
     }
+  }
+
+  /// Updates an existing allowance/bonus entry in Firestore.
+  Future<void> updateFamilyIncome(FamilyIncomeEntry entry) async {
+    final fam = _activeFamily;
+    if (fam == null || entry.id.isEmpty) return;
+    await _cloud.pushFamilyIncome(
+      FamilyIncomeEntry(
+        id: entry.id,
+        familyId: fam.id,
+        targetMemberUid: entry.targetMemberUid,
+        targetMemberName: entry.targetMemberName,
+        createdByUid: entry.createdByUid,
+        typeKey: entry.typeKey,
+        amount: entry.amount,
+        title: entry.title.trim(),
+        note: entry.note,
+        date: entry.date,
+        createdAt: entry.createdAt,
+        updatedAt: DateTime.now(),
+      ),
+    );
+    _lastSyncedAt = DateTime.now();
+    notifyListeners();
+  }
+
+  /// Deletes an allowance/bonus entry from Firestore.
+  Future<void> deleteFamilyIncomeById(String incomeId) async {
+    final fam = _activeFamily;
+    if (fam == null || incomeId.isEmpty) return;
+    await _cloud.deleteFamilyIncome(fam.id, incomeId);
+    _familyIncomes = _familyIncomes.where((i) => i.id != incomeId).toList();
+    _lastSyncedAt = DateTime.now();
+    notifyListeners();
   }
 
   /// Returns unified summaries for Wife & Children members in [range].
@@ -521,11 +620,45 @@ class FamilyProvider extends ChangeNotifier {
     final isOwner = fam.ownerId == user.uid;
     final onlyMember = isOwner ? null : user.uid;
 
+    _familySub = _cloud.watchFamily(fam.id).listen(
+      (updatedFam) {
+        if (updatedFam == null) {
+          _activeFamily = null;
+          _familyExpenses = <FamilyExpenseEntry>[];
+          _familyIncomes = <FamilyIncomeEntry>[];
+          _lastSyncedAt = DateTime.now();
+          notifyListeners();
+          return;
+        }
+        final wasMember =
+            updatedFam.ownerId == user.uid ||
+                updatedFam.memberIds.contains(user.uid);
+        if (!wasMember) {
+          _activeFamily = null;
+          _familyExpenses = <FamilyExpenseEntry>[];
+          _familyIncomes = <FamilyIncomeEntry>[];
+          notifyListeners();
+          return;
+        }
+        _activeFamily = updatedFam;
+        if (updatedFam.memberRoles.containsKey(user.uid)) {
+          _currentRole = FamilyRole.fromKey(updatedFam.memberRoles[user.uid]);
+        }
+        _lastSyncedAt = DateTime.now();
+        notifyListeners();
+      },
+      onError: (Object e) {
+        _errorMessage = '$e';
+        notifyListeners();
+      },
+    );
+
     _expSub = _cloud
         .watchFamilyExpenses(fam.id, onlyMemberUid: onlyMember)
         .listen(
           (list) {
             _familyExpenses = list;
+            _lastSyncedAt = DateTime.now();
             notifyListeners();
           },
           onError: (Object e) {
@@ -539,6 +672,7 @@ class FamilyProvider extends ChangeNotifier {
         .listen(
           (list) {
             _familyIncomes = list;
+            _lastSyncedAt = DateTime.now();
             notifyListeners();
           },
           onError: (Object e) {
@@ -549,6 +683,8 @@ class FamilyProvider extends ChangeNotifier {
   }
 
   void _detachFamilyStreams() {
+    _familySub?.cancel();
+    _familySub = null;
     _expSub?.cancel();
     _expSub = null;
     _incSub?.cancel();

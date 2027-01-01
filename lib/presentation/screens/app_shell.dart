@@ -118,6 +118,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               categories.activeCategories,
             );
       }
+      final family = context.read<FamilyProvider>();
+      if (family.isSignedIn) {
+        family.refreshFamily();
+      }
       _scheduleAutoCloudBackup();
     }
   }

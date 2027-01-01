@@ -43,6 +43,7 @@ abstract class CloudBackendService {
   });
 
   Future<FamilyGroup?> loadMyFamily();
+  Stream<FamilyGroup?> watchFamily(String familyId);
   Future<void> leaveFamily(String familyId);
 
   Future<String> pushFamilyExpense(FamilyExpenseEntry entry);
@@ -355,6 +356,18 @@ class FirebaseCloudBackendService implements CloudBackendService {
       );
       rethrow;
     }
+  }
+
+  @override
+  Stream<FamilyGroup?> watchFamily(String familyId) {
+    return _db
+        .collection('families')
+        .doc(familyId)
+        .snapshots()
+        .map((snap) {
+      if (!snap.exists || snap.data() == null) return null;
+      return _familyFromDoc(snap.id, snap.data()!);
+    });
   }
 
   @override
@@ -673,6 +686,7 @@ class InMemoryCloudBackendService implements CloudBackendService {
   }) : _currentUser = initialUser;
 
   final _authController = StreamController<CloudUser?>.broadcast();
+  final _familyController = StreamController<FamilyGroup?>.broadcast();
   final _expensesController =
       StreamController<List<FamilyExpenseEntry>>.broadcast();
   final _incomesController =
@@ -740,6 +754,7 @@ class InMemoryCloudBackendService implements CloudBackendService {
     );
     _families[id] = group;
     _codes[code] = id;
+    _familyController.add(group);
     return group;
   }
 
@@ -768,6 +783,7 @@ class InMemoryCloudBackendService implements CloudBackendService {
       updatedAt: DateTime.now(),
     );
     _families[familyId] = updated;
+    _familyController.add(updated);
     return updated;
   }
 
@@ -782,15 +798,24 @@ class InMemoryCloudBackendService implements CloudBackendService {
   }
 
   @override
+  Stream<FamilyGroup?> watchFamily(String familyId) async* {
+    yield _families[familyId];
+    yield* _familyController.stream
+        .where((fam) => fam == null || fam.id == familyId);
+  }
+
+  @override
   Future<void> leaveFamily(String familyId) async {
     final user = _currentUser;
     final fam = _families[familyId];
     if (user == null || fam == null) return;
-    _families[familyId] = fam.copyWith(
+    final updated = fam.copyWith(
       memberIds: List<String>.from(fam.memberIds)..remove(user.uid),
       memberNames: Map<String, String>.from(fam.memberNames)..remove(user.uid),
       memberRoles: Map<String, String>.from(fam.memberRoles)..remove(user.uid),
     );
+    _families[familyId] = updated;
+    _familyController.add(updated);
   }
 
   @override
