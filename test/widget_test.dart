@@ -1252,7 +1252,8 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(412, 915));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      final now = DateTime(2026, 12, 26, 12, 0);
+      final today = DateTime.now();
+      final now = DateTime(today.year, today.month, today.day, 12, 0);
       await tester.pumpWidget(_buildTestApp(fixedNow: now));
       await tester.pumpAndSettle();
 

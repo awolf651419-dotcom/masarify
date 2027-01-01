@@ -778,14 +778,20 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           child: Row(
                             children: <Widget>[
-                              Text(
-                                DatePeriodCalculator.formatDayHeader(entry.key),
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                  fontWeight: FontWeight.w700,
+                              Expanded(
+                                child: Text(
+                                  DatePeriodCalculator.formatDayHeader(
+                                    entry.key,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelLarge?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
-                              const Spacer(),
+                              const SizedBox(width: 8),
                               Directionality(
                                 textDirection: TextDirection.ltr,
                                 child: Text(
