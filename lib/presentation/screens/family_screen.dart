@@ -5,8 +5,10 @@ import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/data/models/family_models.dart';
 import 'package:masarify/data/models/income_model.dart';
 import 'package:masarify/presentation/screens/member_detail_screen.dart';
+import 'package:masarify/presentation/widgets/income_ledger_sheet.dart';
 import 'package:masarify/state/expenses_provider.dart';
 import 'package:masarify/state/family_provider.dart';
+import 'package:masarify/state/incomes_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -102,6 +104,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
       role: role,
     );
     if (group != null && context.mounted) {
+      await settings.setFamilyRole(role);
       await settings.setActiveFamilyId(group.id);
       _joinCodeController.clear();
       if (!context.mounted) return;
@@ -211,6 +214,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
     final settings = context.watch<SettingsProvider>();
     final familyProvider = context.watch<FamilyProvider>();
     final expensesProvider = context.watch<ExpensesProvider>();
+    final incomesProvider = context.watch<IncomesProvider>();
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final currency = settings.currencySymbol;
@@ -705,10 +709,56 @@ class _FamilyScreenState extends State<FamilyScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Text(
-                      'المصروف والرصيد المرسل من الأب في هذه الفترة: ${CurrencyFormatter.format(familyProvider.totalReceivedInRange(range), symbol: currency)}',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: colors.primary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Text(
+                            'المصروف والرصيد في هذه الفترة',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: colors.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Text(
+                                  'من الأب: ${CurrencyFormatter.format(familyProvider.totalReceivedInRange(range), symbol: currency)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  'مصادر أخرى: ${CurrencyFormatter.format(incomesProvider.totalIncome, symbol: currency)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'الإجمالي المتاح: ${CurrencyFormatter.format(familyProvider.totalReceivedInRange(range) + incomesProvider.totalIncome, symbol: currency)}',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: const Color(0xFF16A34A),
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -725,6 +775,9 @@ class _FamilyScreenState extends State<FamilyScreen> {
                         title: Text(
                           inc.title.isNotEmpty ? inc.title : type.labelAr,
                         ),
+                        subtitle: Text(
+                          'من الأب · ${type.labelAr} · ${DatePeriodCalculator.formatShortDate(inc.date)}',
+                        ),
                         trailing: Directionality(
                           textDirection: TextDirection.ltr,
                           child: Text(
@@ -737,6 +790,13 @@ class _FamilyScreenState extends State<FamilyScreen> {
                         ),
                       );
                     }),
+                    const SizedBox(height: 6),
+                    FilledButton.tonalIcon(
+                      key: const Key('member_add_manual_balance_button'),
+                      onPressed: () => IncomeLedgerSheet.show(context),
+                      icon: const Icon(Icons.add_card_rounded, size: 18),
+                      label: const Text('إضافة رصيد يدوي / مصدر آخر'),
+                    ),
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
                       onPressed: () async {

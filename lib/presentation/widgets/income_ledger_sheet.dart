@@ -2,6 +2,8 @@ import 'package:masarify/core/utils/arabic_normalizer.dart';
 import 'package:masarify/core/utils/currency_formatter.dart';
 import 'package:masarify/core/utils/date_period_calculator.dart';
 import 'package:masarify/data/models/income_model.dart';
+import 'package:masarify/state/expenses_provider.dart';
+import 'package:masarify/state/family_provider.dart';
 import 'package:masarify/state/incomes_provider.dart';
 import 'package:masarify/state/settings_provider.dart';
 import 'package:material_ui/material_ui.dart';
@@ -74,14 +76,25 @@ class _IncomeLedgerSheetState extends State<IncomeLedgerSheet> {
   @override
   Widget build(BuildContext context) {
     final incomesProvider = context.watch<IncomesProvider>();
+    final familyProvider = context.watch<FamilyProvider>();
+    final expensesProvider = context.watch<ExpensesProvider>();
     final settings = context.watch<SettingsProvider>();
     final currency = settings.currencySymbol;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final isFather = settings.familyRole.isFather;
+    final isReceivingFromFamily =
+        !settings.familyRole.isFather || familyProvider.isLinkedMember;
+    final isFather = !isReceivingFromFamily;
     final viewInsets = MediaQuery.of(context).viewInsets;
 
     final entries = incomesProvider.incomes;
+    final receivedEntries = isReceivingFromFamily
+        ? familyProvider.receivedIncomesInRange(expensesProvider.currentRange)
+        : const [];
+    final receivedTotal = isReceivingFromFamily
+        ? familyProvider.totalReceivedInRange(expensesProvider.currentRange)
+        : 0.0;
+    final combinedTotal = incomesProvider.totalIncome + receivedTotal;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + viewInsets.bottom),
@@ -102,9 +115,10 @@ class _IncomeLedgerSheetState extends State<IncomeLedgerSheet> {
                   textDirection: TextDirection.ltr,
                   child: Text(
                     CurrencyFormatter.format(
-                      incomesProvider.totalIncome,
+                      combinedTotal,
                       symbol: currency,
                     ),
+                    key: const Key('income_ledger_total_text'),
                     style: theme.textTheme.titleMedium?.copyWith(
                       color: const Color(0xFF16A34A),
                       fontWeight: FontWeight.w700,
@@ -113,9 +127,21 @@ class _IncomeLedgerSheetState extends State<IncomeLedgerSheet> {
                 ),
               ],
             ),
+            if (isReceivingFromFamily && receivedTotal > 0) ...<Widget>[
+              const SizedBox(height: 6),
+              Text(
+                'من الأب: ${CurrencyFormatter.format(receivedTotal, symbol: currency)} · مصادر أخرى: ${CurrencyFormatter.format(incomesProvider.totalIncome, symbol: currency)}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Text(
-              'إضافة بند جديد',
+              isFather
+                  ? 'إضافة بند جديد'
+                  : 'إضافة رصيد يدوي من مصادر أخرى',
               style: theme.textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -170,9 +196,13 @@ class _IncomeLedgerSheetState extends State<IncomeLedgerSheet> {
                   child: TextField(
                     key: const Key('income_title_field'),
                     controller: _titleController,
-                    decoration: const InputDecoration(
-                      labelText: 'البيان (اختياري)',
-                      hintText: 'مثال: مكافأة شهرية',
+                    decoration: InputDecoration(
+                      labelText: isFather
+                          ? 'البيان (اختياري)'
+                          : 'المصدر / البيان (اختياري)',
+                      hintText: isFather
+                          ? 'مثال: مكافأة شهرية'
+                          : 'مثال: هدية / مصدر آخر',
                     ),
                   ),
                 ),
@@ -185,9 +215,66 @@ class _IncomeLedgerSheetState extends State<IncomeLedgerSheet> {
               icon: const Icon(Icons.add_rounded),
               label: const Text('إضافة للرصيد الكلي'),
             ),
+            if (isReceivingFromFamily && receivedEntries.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 16),
+              Text(
+                'المرسل من الأب تلقائياً (${receivedEntries.length})',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              ...receivedEntries.map((inc) {
+                final type = IncomeType.fromKey(inc.typeKey);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Card(
+                    key: Key('father_sent_income_${inc.id}'),
+                    color: const Color(0xFF16A34A).withValues(alpha: 0.06),
+                    child: ListTile(
+                      leading: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: type.color.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Icon(
+                          type.icon,
+                          color: type.color,
+                          size: 20,
+                        ),
+                      ),
+                      title: Text(
+                        inc.title.isNotEmpty ? inc.title : type.labelAr,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        'من الأب · ${type.labelAr} · ${DatePeriodCalculator.formatShortDate(inc.date)}',
+                      ),
+                      trailing: Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Text(
+                          CurrencyFormatter.format(
+                            inc.amount,
+                            symbol: currency,
+                          ),
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: const Color(0xFF16A34A),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ],
             const SizedBox(height: 16),
             Text(
-              'البنود المسجلة في هذه الفترة (${entries.length})',
+              isFather
+                  ? 'البنود المسجلة في هذه الفترة (${entries.length})'
+                  : 'الرصيد المسجل يدوياً / مصادر أخرى (${entries.length})',
               style: theme.textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -199,7 +286,7 @@ class _IncomeLedgerSheetState extends State<IncomeLedgerSheet> {
                 child: Text(
                   isFather
                       ? 'أضف راتبك الأساسي وأي مكافأة أو سلفة أو حافز لحساب المتبقي ونسبة الصرف.'
-                      : 'أضف المصروف الأساسي وأي رصيد إضافي لمعرفة المتبقي ونسبة الصرف.',
+                      : 'أي مصروف أو رصيد يرسله الأب سيظهر هنا تلقائياً، ويمكنك تسجيل أي رصيد آخر من مصادر أخرى يدوياً.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,

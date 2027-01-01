@@ -90,6 +90,10 @@ class FamilyProvider extends ChangeNotifier {
       _activeFamily != null &&
       _currentUser != null &&
       _activeFamily!.ownerId == _currentUser!.uid;
+  bool get isLinkedMember =>
+      _activeFamily != null &&
+      _currentUser != null &&
+      _activeFamily!.ownerId != _currentUser!.uid;
 
   void syncRole(FamilyRole role) {
     if (_currentRole == role) return;
@@ -373,7 +377,7 @@ class FamilyProvider extends ChangeNotifier {
     return null;
   }
 
-  /// Sends an allowance, bonus, incentive, or advance to a family member.
+  /// Sends an allowance, bonus, incentive, advance, or extra balance to a family member.
   Future<void> assignMemberIncome({
     required String targetMemberKey,
     required String targetMemberName,
@@ -385,51 +389,73 @@ class FamilyProvider extends ChangeNotifier {
   }) async {
     final fam = _activeFamily;
     final user = _currentUser;
-    final now = DateTime.now();
-    if (fam != null && user != null) {
-      await _cloud.pushFamilyIncome(
-        FamilyIncomeEntry(
-          id: '',
-          familyId: fam.id,
-          targetMemberUid: targetMemberKey,
-          targetMemberName: targetMemberName,
-          createdByUid: user.uid,
-          typeKey: type.key,
-          amount: amount,
-          title: title.trim(),
-          note: note,
-          date: date ?? now,
-          createdAt: now,
-          updatedAt: now,
-        ),
-      );
-      _lastSyncedAt = DateTime.now();
-      notifyListeners();
+    if (fam == null || user == null) {
+      throw StateError('لا توجد مجموعة أسرة مربوطة لإرسال الرصيد سحابياً.');
     }
+    final now = DateTime.now();
+    final entry = FamilyIncomeEntry(
+      id: '',
+      familyId: fam.id,
+      targetMemberUid: targetMemberKey,
+      targetMemberName: targetMemberName,
+      createdByUid: user.uid,
+      typeKey: type.key,
+      amount: amount,
+      title: title.trim(),
+      note: note,
+      date: date ?? now,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final docId = await _cloud.pushFamilyIncome(entry);
+    final stored = FamilyIncomeEntry(
+      id: docId,
+      familyId: entry.familyId,
+      targetMemberUid: entry.targetMemberUid,
+      targetMemberName: entry.targetMemberName,
+      createdByUid: entry.createdByUid,
+      typeKey: entry.typeKey,
+      amount: entry.amount,
+      title: entry.title,
+      note: entry.note,
+      date: entry.date,
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+    );
+    _upsertLocalFamilyIncome(stored);
+    _lastSyncedAt = DateTime.now();
+    notifyListeners();
   }
 
   /// Updates an existing allowance/bonus entry in Firestore.
   Future<void> updateFamilyIncome(FamilyIncomeEntry entry) async {
     final fam = _activeFamily;
     if (fam == null || entry.id.isEmpty) return;
-    await _cloud.pushFamilyIncome(
-      FamilyIncomeEntry(
-        id: entry.id,
-        familyId: fam.id,
-        targetMemberUid: entry.targetMemberUid,
-        targetMemberName: entry.targetMemberName,
-        createdByUid: entry.createdByUid,
-        typeKey: entry.typeKey,
-        amount: entry.amount,
-        title: entry.title.trim(),
-        note: entry.note,
-        date: entry.date,
-        createdAt: entry.createdAt,
-        updatedAt: DateTime.now(),
-      ),
+    final updated = FamilyIncomeEntry(
+      id: entry.id,
+      familyId: fam.id,
+      targetMemberUid: entry.targetMemberUid,
+      targetMemberName: entry.targetMemberName,
+      createdByUid: entry.createdByUid,
+      typeKey: entry.typeKey,
+      amount: entry.amount,
+      title: entry.title.trim(),
+      note: entry.note,
+      date: entry.date,
+      createdAt: entry.createdAt,
+      updatedAt: DateTime.now(),
     );
+    await _cloud.pushFamilyIncome(updated);
+    _upsertLocalFamilyIncome(updated);
     _lastSyncedAt = DateTime.now();
     notifyListeners();
+  }
+
+  void _upsertLocalFamilyIncome(FamilyIncomeEntry entry) {
+    final next = _familyIncomes.where((i) => i.id != entry.id).toList()
+      ..add(entry)
+      ..sort((a, b) => b.date.compareTo(a.date));
+    _familyIncomes = next;
   }
 
   /// Deletes an allowance/bonus entry from Firestore.
@@ -515,11 +541,14 @@ class FamilyProvider extends ChangeNotifier {
         .toList();
   }
 
-  double totalReceivedInRange(DatePeriodRange range) {
+  List<FamilyIncomeEntry> receivedIncomesInRange(DatePeriodRange range) {
     final user = _currentUser;
-    if (user == null) return 0.0;
-    return _familyIncomes
-        .where((i) => i.targetMemberUid == user.uid && range.contains(i.date))
+    if (user == null) return const <FamilyIncomeEntry>[];
+    return incomesForMember(user.uid, range);
+  }
+
+  double totalReceivedInRange(DatePeriodRange range) {
+    return receivedIncomesInRange(range)
         .fold<double>(0.0, (sum, i) => sum + i.amount);
   }
 

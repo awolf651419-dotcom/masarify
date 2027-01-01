@@ -119,9 +119,11 @@ class ReportsScreen extends StatelessWidget {
       monthStartDay: settings.monthStartDay,
     );
 
-    final receivedFromFather = settings.familyRole.isFather
-        ? 0.0
-        : familyProvider.totalReceivedInRange(expensesProvider.currentRange);
+    final isReceivingFromFamily =
+        !settings.familyRole.isFather || familyProvider.isLinkedMember;
+    final receivedFromFather = isReceivingFromFamily
+        ? familyProvider.totalReceivedInRange(expensesProvider.currentRange)
+        : 0.0;
     final totalIncome = incomesProvider.totalIncome + receivedFromFather;
     final budget = BudgetCalculator.compute(
       totalIncome: totalIncome,

@@ -46,37 +46,64 @@ class MemberDetailScreen extends StatelessWidget {
     final expensesProvider = context.read<ExpensesProvider>();
     final categoriesProvider = context.read<CategoriesProvider>();
 
-    await familyProvider.assignMemberIncome(
-      targetMemberKey: memberKey,
-      targetMemberName: memberName,
-      type: result.type,
-      amount: result.amount,
-      title: result.title,
-    );
-
-    if (result.logAsFatherExpense) {
-      final cats = categoriesProvider.activeCategories;
-      final fallbackCat = cats.firstWhere(
-        (c) => c.iconKey == 'wallet' || c.name.contains('مصروف'),
-        orElse: () => cats.first,
-      );
-      if (fallbackCat.id != null) {
-        await expensesProvider.addExpense(
+    try {
+      if (familyProvider.isLinkedToFamily && familyProvider.isSignedIn) {
+        await familyProvider.assignMemberIncome(
+          targetMemberKey: memberKey,
+          targetMemberName: memberName,
+          type: result.type,
           amount: result.amount,
-          categoryId: fallbackCat.id!,
-          title: result.title.isNotEmpty
-              ? '${result.title} ($memberName)'
-              : '${result.type.labelAr} - $memberName',
+          title: result.title,
+        );
+      } else if (localId != null) {
+        final existing = familyProvider.localMembers
+            .where((m) => m.id == localId)
+            .firstOrNull;
+        if (existing != null) {
+          await familyProvider.updateLocalMember(
+            existing.copyWith(
+              monthlyAllowance: existing.monthlyAllowance + result.amount,
+            ),
+          );
+        }
+      } else {
+        throw StateError('اربط حسابك بمجموعة الأسرة أولاً لإرسال الرصيد.');
+      }
+
+      if (result.logAsFatherExpense) {
+        final cats = categoriesProvider.activeCategories;
+        if (cats.isNotEmpty) {
+          final fallbackCat = cats.firstWhere(
+            (c) => c.iconKey == 'wallet' || c.name.contains('مصروف'),
+            orElse: () => cats.first,
+          );
+          if (fallbackCat.id != null) {
+            await expensesProvider.addExpense(
+              amount: result.amount,
+              categoryId: fallbackCat.id!,
+              title: result.title.isNotEmpty
+                  ? '${result.title} ($memberName)'
+                  : '${result.type.labelAr} - $memberName',
+            );
+          }
+        }
+      }
+
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'تم تسجيل ${result.type.labelAr} لـ $memberName بنجاح',
+            ),
+          ),
         );
       }
-    }
-
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('تم تسجيل ${result.type.labelAr} لـ $memberName بنجاح'),
-        ),
-      );
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر إرسال الرصيد: $e')),
+        );
+      }
     }
   }
 
@@ -290,10 +317,11 @@ class MemberDetailScreen extends StatelessWidget {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        key: const Key('member_detail_add_income_fab'),
         onPressed: () => _assignAllowance(context),
         icon: const Icon(Icons.add_card_rounded),
         label: const Text(
-          'إضافة مصروف / مكافأة',
+          'إضافة مصروف / رصيد',
           style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w700),
         ),
       ),
@@ -337,7 +365,7 @@ class MemberDetailScreen extends StatelessWidget {
                     children: <Widget>[
                       Expanded(
                         child: _MiniStat(
-                          label: 'المصروف المحدد',
+                          label: 'المصروف والرصيد',
                           value: CurrencyFormatter.format(
                             totalAssigned,
                             symbol: currency,
@@ -398,14 +426,56 @@ class MemberDetailScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          if (incomes.isNotEmpty) ...<Widget>[
-            Text(
-              'المصروف والبنود الإضافية المرسلة',
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w700,
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  'المصروف والرصيد الإضافي المرسل',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
+              TextButton.icon(
+                key: const Key('member_detail_inline_add_income_button'),
+                onPressed: () => _assignAllowance(context),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('إضافة'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (incomes.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Text(
+                        'لم يُرسل مصروف أو رصيد إضافي في هذه الفترة بعد.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'أي مصروف أو رصيد إضافي تضيفه هنا سيظهر تلقائياً في حساب $memberName.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else ...<Widget>[
             ...incomes.map((inc) {
               final type = IncomeType.fromKey(inc.typeKey);
               return Padding(
@@ -644,14 +714,16 @@ class _MiniStat extends StatelessWidget {
       ),
       child: Column(
         children: <Widget>[
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: color,
-                  fontWeight: FontWeight.w700,
-                ),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: color,
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
           ),
           const SizedBox(height: 3),
           FittedBox(
@@ -758,8 +830,10 @@ class _AssignMemberIncomeDialogState extends State<_AssignMemberIncomeDialog> {
                 IncomeType.incentive,
                 IncomeType.advance,
                 IncomeType.extra,
+                IncomeType.other,
               ].map((t) {
                 return ChoiceChip(
+                  key: Key('assign_member_type_${t.key}'),
                   label: Text(t.labelAr),
                   selected: _type == t,
                   onSelected: (_) => setState(() => _type = t),
@@ -782,10 +856,13 @@ class _AssignMemberIncomeDialogState extends State<_AssignMemberIncomeDialog> {
             ),
             const SizedBox(height: 10),
             TextField(
+              key: const Key('assign_member_title_field'),
               controller: _titleController,
-              decoration: const InputDecoration(
-                labelText: 'البيان (اختياري)',
-                hintText: 'مثال: مصروف الشهر',
+              decoration: InputDecoration(
+                labelText: 'البيان / المصدر (اختياري)',
+                hintText: _type == IncomeType.allowance
+                    ? 'مثال: مصروف الشهر'
+                    : 'مثال: رصيد إضافي / تحويل',
               ),
             ),
             if (!_isEditing) ...<Widget>[

@@ -177,10 +177,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
     _maybeProcessAutoRecurring(recurringProvider, expensesProvider);
 
-    final isFather = settings.familyRole.isFather;
-    final receivedFromFather = isFather
-        ? 0.0
-        : familyProvider.totalReceivedInRange(expensesProvider.currentRange);
+    final isReceivingFromFamily =
+        !settings.familyRole.isFather || familyProvider.isLinkedMember;
+    final isFather = !isReceivingFromFamily;
+    final receivedFromFather = isReceivingFromFamily
+        ? familyProvider.totalReceivedInRange(expensesProvider.currentRange)
+        : 0.0;
     final totalIncome = incomesProvider.totalIncome + receivedFromFather;
     final budget = BudgetCalculator.compute(
       totalIncome: totalIncome,
@@ -242,6 +244,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     isDark: isDark,
                     hasActiveFilter: filter.hasAnyCriteria,
                     isFather: isFather,
+                    receivedFromFather: receivedFromFather,
+                    manualIncome: incomesProvider.totalIncome,
                     budget: budget,
                     onManageIncome: () => IncomeLedgerSheet.show(context),
                   ),
@@ -859,6 +863,8 @@ class _HeroSummaryCard extends StatelessWidget {
     required this.isDark,
     required this.hasActiveFilter,
     required this.isFather,
+    required this.receivedFromFather,
+    required this.manualIncome,
     required this.budget,
     required this.onManageIncome,
   });
@@ -870,6 +876,8 @@ class _HeroSummaryCard extends StatelessWidget {
   final bool isDark;
   final bool hasActiveFilter;
   final bool isFather;
+  final double receivedFromFather;
+  final double manualIncome;
   final BudgetSummary budget;
   final VoidCallback onManageIncome;
 
@@ -1025,6 +1033,22 @@ class _HeroSummaryCard extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                  if (receivedFromFather > 0) ...<Widget>[
+                    const SizedBox(height: 4),
+                    Text(
+                      manualIncome > 0
+                          ? 'من الأب: ${CurrencyFormatter.format(receivedFromFather, symbol: currencySymbol)} · مصادر أخرى: ${CurrencyFormatter.format(manualIncome, symbol: currencySymbol)}'
+                          : 'مرسل من حساب الأب: ${CurrencyFormatter.format(receivedFromFather, symbol: currencySymbol)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        color: Color(0xFFCCFBF1),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

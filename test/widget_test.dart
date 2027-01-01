@@ -1835,6 +1835,154 @@ Total 175.50
       expect(savedSettings.lastAutoCloudBackupHash, isNotEmpty);
     },
   );
+
+  testWidgets(
+    'father assigns allowance and extra balance visible to mother alongside manual balance',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final cloud = InMemoryCloudBackendService();
+      const fatherUser = CloudUser(
+        uid: 'father-uid',
+        email: 'father@example.com',
+        displayName: 'أحمد',
+      );
+      const wifeUser = CloudUser(
+        uid: 'wife-uid',
+        email: 'jasmeen@example.com',
+        displayName: 'الأم',
+      );
+
+      cloud.setActiveUser(fatherUser);
+      final fam = await cloud.createFamily(
+        familyName: 'أسرتنا',
+        ownerName: 'أحمد',
+      );
+      cloud.setActiveUser(wifeUser);
+      await cloud.joinFamilyByCode(
+        code: fam.joinCode,
+        memberName: 'الأم',
+        role: FamilyRole.wife,
+      );
+      cloud.setActiveUser(fatherUser);
+
+      final settingsRepo = InMemorySettingsRepository(
+        initial: const AppSettings(
+          themeMode: ThemeMode.dark,
+          currencySymbol: 'ج.م',
+          monthStartDay: 1,
+          weekStartDay: DateTime.saturday,
+          autoCheckUpdates: false,
+          updateManifestUrl: '',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          cloudServiceOverride: cloud,
+          settingsRepoOverride: settingsRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Father opens Family tab -> Mother detail screen.
+      await tester.tap(find.text('الأسرة'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('member_card_الأم')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('member_card_الأم')));
+      await tester.pumpAndSettle();
+
+      // Empty state prompt is visible initially.
+      expect(find.text('المصروف والرصيد'), findsOneWidget);
+      expect(
+        find.text('لم يُرسل مصروف أو رصيد إضافي في هذه الفترة بعد.'),
+        findsOneWidget,
+      );
+
+      // Father sends monthly allowance (2000).
+      await tester.tap(find.byKey(const Key('member_detail_add_income_fab')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('assign_member_amount_field')),
+        '2000',
+      );
+      await tester.enterText(
+        find.byKey(const Key('assign_member_title_field')),
+        'مصروف البيت',
+      );
+      await tester.tap(find.byKey(const Key('confirm_assign_member_income_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('مصروف البيت'), findsOneWidget);
+      expect(find.textContaining('2,000'), findsWidgets);
+
+      // Father sends extra balance ("رصيد آخر", 500).
+      await tester.tap(find.byKey(const Key('member_detail_add_income_fab')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('assign_member_type_other')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('assign_member_amount_field')),
+        '500',
+      );
+      await tester.enterText(
+        find.byKey(const Key('assign_member_title_field')),
+        'تحويل إضافي',
+      );
+      await tester.tap(find.byKey(const Key('confirm_assign_member_income_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('تحويل إضافي'), findsOneWidget);
+      expect(find.textContaining('2,500'), findsWidgets);
+
+      // Now switch to Mother's account (even if settings role is still father,
+      // isLinkedMember ensures she still sees what father sent!).
+      cloud.setActiveUser(wifeUser);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      // Navigate back to Home tab.
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('المصروفات'));
+      await tester.pumpAndSettle();
+
+      // Home Hero card shows father-sent balance (2,500).
+      expect(find.textContaining('2,500'), findsWidgets);
+
+      // Open IncomeLedgerSheet on Mother's Home screen.
+      await tester.tap(find.byKey(const Key('open_income_ledger_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('المرسل من الأب تلقائياً (2)'), findsOneWidget);
+      expect(find.text('مصروف البيت'), findsOneWidget);
+      expect(find.text('تحويل إضافي'), findsOneWidget);
+
+      // Mother adds manual balance from another source (300).
+      await tester.tap(find.byKey(const Key('income_type_other')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('income_amount_field')),
+        '300',
+      );
+      await tester.enterText(
+        find.byKey(const Key('income_title_field')),
+        'هدية خارجية',
+      );
+      await tester.tap(find.byKey(const Key('add_income_button')));
+      await tester.pumpAndSettle();
+
+      // Combined total is now 2,500 + 300 = 2,800.
+      expect(find.text('هدية خارجية'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('income_ledger_total_text'))).data,
+        contains('2,800'),
+      );
+    },
+  );
 }
 
 class _FakeAppUpdateService extends AppUpdateService {
